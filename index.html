@@ -3,8 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<!-- No network access at all: the page can't send anything anywhere. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<!-- The page may only talk to Google sign-in and Google Drive (for sync) and load
+     website logos from Google's favicon service. Everything sent to Drive is encrypted first. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://accounts.google.com/gsi/client; style-src 'unsafe-inline' https://accounts.google.com/gsi/style; img-src data: https://www.google.com https://*.gstatic.com; connect-src https://www.googleapis.com https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Vault</title>
 <style>
@@ -42,6 +43,7 @@
   .card h1{margin:0 0 4px;font-size:22px}
   .logo{width:44px;height:44px;border-radius:12px;background:var(--accent);color:#fff;display:grid;place-items:center;font-size:22px;margin-bottom:14px}
   .note{background:color-mix(in srgb,var(--warn) 12%,transparent);border-radius:8px;padding:10px 12px;font-size:13px;margin-top:14px}
+  .alt{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:14px}
 
   /* Strength meter */
   .meter{height:5px;background:var(--line);border-radius:3px;margin-top:6px;overflow:hidden}
@@ -54,6 +56,9 @@
   .brand .logo{width:28px;height:28px;font-size:15px;border-radius:8px;margin:0}
   .top input[type=search]{max-width:420px;flex:1}
   .spacer{flex:1}
+  #syncBtn{font-size:13px}
+  #syncBtn[data-kind=ok]{color:var(--ok)}
+  #syncBtn[data-kind=err],#syncBtn[data-kind=paused],#syncBtn[data-kind=needpw]{color:var(--danger);border-color:var(--danger)}
   .layout{display:grid;grid-template-columns:210px 1fr;gap:0;min-height:calc(100% - 57px)}
   nav{padding:14px 10px;border-right:1px solid var(--line)}
   nav .group{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:14px 8px 6px}
@@ -65,7 +70,9 @@
   main{padding:16px;max-width:900px}
   .row{display:flex;align-items:center;gap:12px;padding:10px 12px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);margin-bottom:8px;cursor:pointer}
   .row:hover{border-color:var(--muted)}
-  .avatar{flex:none;width:36px;height:36px;border-radius:9px;display:grid;place-items:center;font-weight:700;color:#fff}
+  .avatar{flex:none;width:36px;height:36px;border-radius:9px;display:grid;place-items:center;font-weight:700;color:#fff;overflow:hidden}
+  .avatar.img{background:#fff!important;border:1px solid var(--line)}
+  .avatar img{width:24px;height:24px;object-fit:contain}
   .meta{flex:1;min-width:0}
   .meta .t{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .meta .u{color:var(--muted);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -87,9 +94,19 @@
   .checks{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px}
   .checks label{display:flex;gap:8px;align-items:center;margin:0;color:var(--text);font-size:14px}
   .checks input{width:auto}
+  .switch{display:flex;gap:10px;align-items:flex-start;margin:0;color:var(--text);font-size:14px}
+  .switch input{width:auto;margin-top:3px}
   hr{border:0;border-top:1px solid var(--line);margin:18px 0}
 
-  .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#222;color:#fff;padding:9px 16px;border-radius:8px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:50}
+  /* Quick add */
+  #pickDlg{width:min(620px,calc(100% - 24px))}
+  .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;max-height:52vh;overflow:auto;margin-top:12px;padding:2px}
+  .tile{display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 6px;border:1px solid var(--line);border-radius:10px;background:var(--panel);cursor:pointer;text-align:center;font-size:13px}
+  .tile:hover{border-color:var(--accent)}
+  .tile .c{font-size:11px;color:var(--muted)}
+  .tgroup{grid-column:1/-1;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-top:6px}
+
+  .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#222;color:#fff;padding:9px 16px;border-radius:8px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:50;max-width:calc(100% - 24px);text-align:center}
   .toast.show{opacity:1}
 
   @media (max-width:720px){
@@ -106,6 +123,7 @@
     main{padding:10px}
     .row{gap:10px;padding:9px 10px}
     .tag:not(.bad){display:none}
+    .tiles{grid-template-columns:repeat(auto-fill,minmax(96px,1fr))}
   }
 </style>
 </head>
@@ -126,7 +144,11 @@
     <div class="note"><b>There is no password reset.</b> If you forget the master password, the data cannot be recovered. Write it down and keep it somewhere safe.</div>
     <div class="err" id="setupErr"></div>
     <button class="btn primary" style="width:100%;justify-content:center" id="setupBtn">Create vault</button>
-    <div style="text-align:center;margin-top:14px"><button type="button" class="btn sm" data-action="import">Restore from a backup file</button></div>
+    <div class="muted small" style="text-align:center;margin-top:16px">Already have a vault on another device?</div>
+    <div class="alt">
+      <button type="button" class="btn sm" id="driveRestoreBtn" hidden>Get it from Google Drive</button>
+      <button type="button" class="btn sm" data-action="import">Restore from a backup file</button>
+    </div>
   </form>
 </section>
 
@@ -149,6 +171,7 @@
     <div class="brand"><div class="logo">&#128274;</div><span>Vault</span></div>
     <input type="search" id="search" placeholder="Search…" autocomplete="off">
     <div class="spacer"></div>
+    <button class="btn sm" id="syncBtn" hidden></button>
     <button class="btn primary" id="newBtn">+ New</button>
     <button class="btn" id="genBtn" title="Password generator">Generate</button>
     <button class="btn" id="settingsBtn" title="Settings">Settings</button>
@@ -160,12 +183,25 @@
   </div>
 </section>
 
+<!-- Quick add picker -->
+<dialog id="pickDlg">
+  <div class="body">
+    <h2>Add a login</h2>
+    <input type="search" id="pickSearch" placeholder="Search services, e.g. Gmail, BPI, Lazada…" autocomplete="off">
+    <div class="tiles" id="tiles"></div>
+    <div class="foot">
+      <button type="button" class="btn" data-close>Cancel</button>
+      <button type="button" class="btn primary" id="customBtn">Something else…</button>
+    </div>
+  </div>
+</dialog>
+
 <!-- Add / edit entry -->
 <dialog id="entryDlg">
   <form id="entryForm" autocomplete="off">
     <h2 id="entryTitle">New login</h2>
     <label for="fTitle">Name</label>
-    <input id="fTitle" required placeholder="e.g. Gmail, BDO, Facebook">
+    <input id="fTitle" required placeholder="e.g. Gmail, BPI Trade, Facebook">
     <label for="fCat">Category</label>
     <select id="fCat"></select>
     <label for="fUser">Username / email</label>
@@ -181,7 +217,7 @@
     <label for="fUrl">Website</label>
     <input id="fUrl" placeholder="https://…">
     <label for="fNotes">Notes</label>
-    <textarea id="fNotes" placeholder="Security questions, account number hints, etc."></textarea>
+    <textarea id="fNotes" placeholder="Member ID, security questions, etc."></textarea>
     <div class="muted small" id="fUpdated" style="margin-top:8px"></div>
     <div class="foot">
       <button type="button" class="btn danger left" id="fDelete">Delete</button>
@@ -217,7 +253,10 @@
 <dialog id="setDlg">
   <div class="body">
     <h2>Settings</h2>
-    <label for="sLock">Lock automatically after</label>
+    <b>Google Drive sync</b>
+    <div id="syncSection" style="margin-top:6px"></div>
+    <hr>
+    <label for="sLock" style="margin-top:0">Lock automatically after</label>
     <select id="sLock">
       <option value="1">1 minute of inactivity</option>
       <option value="5">5 minutes of inactivity</option>
@@ -225,9 +264,11 @@
       <option value="30">30 minutes of inactivity</option>
       <option value="60">1 hour of inactivity</option>
     </select>
+    <label class="switch" style="margin-top:14px"><input type="checkbox" id="sIcons">
+      <span>Show website logos<br><span class="muted small">Logos come from Google's favicon service, which sees the website names in your list (never usernames or passwords).</span></span></label>
     <hr>
     <b>Backup</b>
-    <div class="muted small" style="margin:4px 0 10px">The backup file is encrypted with your master password. Keep a copy in OneDrive or Google Drive so you can restore it on another device.</div>
+    <div class="muted small" style="margin:4px 0 10px">The backup file is encrypted with your master password.</div>
     <button type="button" class="btn" id="sExport">Download backup</button>
     <button type="button" class="btn" data-action="import">Restore backup…</button>
     <hr>
@@ -245,19 +286,19 @@
       <button class="btn" id="cpBtn">Change master password</button>
     </form>
     <hr>
-    <button type="button" class="btn danger" id="sWipe">Delete vault from this browser…</button>
+    <button type="button" class="btn danger" id="sWipe">Delete vault from this device…</button>
     <div class="foot"><button type="button" class="btn primary" data-close>Done</button></div>
   </div>
 </dialog>
 
-<!-- Restore backup -->
+<!-- Restore (file or Google Drive) -->
 <dialog id="impDlg">
   <form id="impForm" autocomplete="off">
-    <h2>Restore backup</h2>
+    <h2>Restore vault</h2>
     <div class="muted small" id="impFile"></div>
-    <label for="impPw">Master password of this backup</label>
+    <label for="impPw">Master password of this vault</label>
     <input id="impPw" type="password" required autocomplete="current-password">
-    <div class="note" id="impWarn" hidden>This replaces everything currently in this browser's vault.</div>
+    <div class="note" id="impWarn" hidden>This replaces everything currently in this device's vault.</div>
     <div class="err" id="impErr"></div>
     <div class="foot">
       <button type="button" class="btn" data-close>Cancel</button>
@@ -267,17 +308,95 @@
 </dialog>
 <input type="file" id="impInput" accept=".json,application/json" hidden>
 
+<!-- Combine with a Drive vault that uses another master password -->
+<dialog id="mergeDlg">
+  <form id="mergeForm" autocomplete="off">
+    <h2>Combine with Google Drive</h2>
+    <div class="muted small" id="mergeText"></div>
+    <label for="mergePw">Master password of the vault in Google Drive</label>
+    <input id="mergePw" type="password" required autocomplete="current-password">
+    <div class="err" id="mergeErr"></div>
+    <div class="foot">
+      <button type="button" class="btn" id="mergeCancel">Not now</button>
+      <button class="btn primary" id="mergeBtn">Combine</button>
+    </div>
+  </form>
+</dialog>
+
 <div class="toast" id="toast"></div>
 
 <script>
 "use strict";
+/* ---------- configuration ---------- */
+// OAuth client ID from Google Cloud (not a secret). Empty = Google Drive sync is hidden.
+const GOOGLE_CLIENT_ID = '';
+const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+const DRIVE_FILE = 'vault.json';
+
 /* ---------- constants ---------- */
 const STORE = 'personal-vault.v1';
+const SYNC_KEY = 'personal-vault.sync';
 const ITER = 600000;              // PBKDF2-SHA256 iterations (OWASP 2023+ guidance)
-const CATS = ['Email','Banking','Trading','Social','Shopping','Work','Other'];
+const CATS = ['Email','Banking','Trading','Social','Shopping','Work','Government','Other'];
 const CLIP_CLEAR_MS = 30000;
+const TOMBSTONE_DAYS = 90;
 const enc = new TextEncoder(), dec = new TextDecoder();
 const $ = s => document.querySelector(s);
+
+/* ---------- known services (Quick add + logos) ---------- */
+// name, category, sign-in URL, [logo domain], [other names it is known by]
+const T = (name, cat, url, d, aliases = []) => ({ name, cat, url, d: d || new URL(url).hostname.replace(/^www\./, ''), aliases: [name.toLowerCase(), ...aliases] });
+const SERVICES = [
+  T('Gmail', 'Email', 'https://mail.google.com', 'mail.google.com', ['google account', 'gmail']),
+  T('Microsoft account', 'Email', 'https://account.microsoft.com', 'microsoft.com', ['microsoft', 'outlook', 'hotmail']),
+  T('Microsoft 365 / Office', 'Work', 'https://www.office.com', 'office.com', ['office', 'microsoft 365']),
+  T('Yahoo Mail', 'Email', 'https://mail.yahoo.com', 'yahoo.com', ['yahoo']),
+  T('Proton Mail', 'Email', 'https://mail.proton.me', 'proton.me', ['proton']),
+  T('BPI Trade', 'Trading', 'https://www.bpitrade.com', 'bpitrade.com', ['bpitrade']),
+  T('Trading 212', 'Trading', 'https://www.trading212.com', null, ['trading212']),
+  T('COL Financial', 'Trading', 'https://www.colfinancial.com', null, ['col financial']),
+  T('Binance', 'Trading', 'https://www.binance.com'),
+  T('BPI Direct BanKo', 'Banking', 'https://www.banko.com.ph', 'banko.com.ph', ['banko']),
+  T('BPI', 'Banking', 'https://online.bpi.com.ph', 'bpi.com.ph', ['bpi online']),
+  T('MariBank', 'Banking', 'https://www.maribank.com.ph', 'maribank.sg', ['mari bank']),
+  T('BDO', 'Banking', 'https://online.bdo.com.ph', 'bdo.com.ph', ['bdo online']),
+  T('UnionBank', 'Banking', 'https://www.unionbankph.com', null, ['union bank']),
+  T('Metrobank', 'Banking', 'https://www.metrobank.com.ph'),
+  T('Security Bank', 'Banking', 'https://www.securitybank.com'),
+  T('GoTyme', 'Banking', 'https://www.gotyme.com.ph'),
+  T('GCash', 'Banking', 'https://www.gcash.com'),
+  T('Maya', 'Banking', 'https://www.maya.ph', null, ['paymaya']),
+  T('PayPal', 'Banking', 'https://www.paypal.com'),
+  T('Wise', 'Banking', 'https://wise.com'),
+  T('Facebook', 'Social', 'https://www.facebook.com', null, ['fb ', 'fb dummy']),
+  T('Instagram', 'Social', 'https://www.instagram.com', null, ['insta ']),
+  T('X (Twitter)', 'Social', 'https://x.com', null, ['twitter']),
+  T('TikTok', 'Social', 'https://www.tiktok.com'),
+  T('Discord', 'Social', 'https://discord.com'),
+  T('Reddit', 'Social', 'https://www.reddit.com'),
+  T('LinkedIn', 'Work', 'https://www.linkedin.com'),
+  T('Lazada', 'Shopping', 'https://www.lazada.com.ph', 'lazada.com.ph'),
+  T('Shopee', 'Shopping', 'https://shopee.ph'),
+  T('Amazon', 'Shopping', 'https://www.amazon.com'),
+  T('Grab', 'Shopping', 'https://www.grab.com'),
+  T('SM Cinema', 'Shopping', 'https://www.smcinema.com', 'www.smcinema.com', ['smcinema']),
+  T('Netflix', 'Shopping', 'https://www.netflix.com'),
+  T('Spotify', 'Shopping', 'https://www.spotify.com'),
+  T('GitHub', 'Work', 'https://github.com'),
+  T('Docker Hub', 'Work', 'https://hub.docker.com', 'docker.com', ['docker']),
+  T('Hugging Face', 'Work', 'https://huggingface.co', null, ['huggingface']),
+  T('Upwork', 'Work', 'https://www.upwork.com'),
+  T('Marvel Developer', 'Work', 'https://developer.marvel.com', 'marvel.com', ['marvel']),
+  T('PhilHealth', 'Government', 'https://memberinquiry.philhealth.gov.ph/member/', 'www.philhealth.gov.ph'),
+  T('Pag-IBIG Fund', 'Government', 'https://www.pagibigfundservices.com', 'www.pagibigfundservices.com', ['pag-ibig', 'pagibig']),
+  T('SSS', 'Government', 'https://member.sss.gov.ph', 'www.sss.gov.ph'),
+  T('LTO Portal', 'Government', 'https://portal.lto.gov.ph', 'lto.gov.ph', ['lto']),
+  T('Maxicare', 'Other', 'https://www.maxicare.com.ph', 'www.maxicare.com.ph'),
+  T('Garmin Connect', 'Other', 'https://connect.garmin.com', 'garmin.com', ['garmin']),
+  T('Insta360', 'Other', 'https://www.insta360.com', null, ['insta 360']),
+  T('Steam / Dota 2', 'Other', 'https://store.steampowered.com', 'steampowered.com', ['steam', 'dota']),
+  T('NBA', 'Other', 'https://www.nba.com'),
+];
 
 /* ---------- helpers ---------- */
 function el(tag, attrs = {}, ...kids) {
@@ -304,7 +423,7 @@ function fromB64(s) {
 let toastTimer;
 function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 3000);
 }
 function show(id) { for (const s of ['setup', 'unlock', 'app']) $('#' + s).hidden = s !== id; }
 function closeAllDialogs() { document.querySelectorAll('dialog[open]').forEach(d => d.close()); }
@@ -327,18 +446,29 @@ async function openBlob(pw, blob) {
   const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(blob.iv) }, key, fromB64(blob.ct)); // throws on wrong password
   return { key, salt, iter, data: normalize(JSON.parse(dec.decode(pt))) };
 }
+async function openWithCurrentKey(blob) {
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(blob.iv) }, S.key, fromB64(blob.ct));
+  return normalize(JSON.parse(dec.decode(pt)));
+}
+const sameKey = b => b.salt === toB64(S.salt) && b.iter === S.iter;
 function validBlob(b) { return b && b.app === 'personal-vault' && b.salt && b.iv && b.ct && Number.isInteger(b.iter) && b.iter >= 100000; }
 function normalize(d) {
   d.entries = Array.isArray(d.entries) ? d.entries : [];
-  d.settings = Object.assign({ autoLockMin: 5 }, d.settings);
+  for (const e of d.entries) if (!e.id) e.id = crypto.randomUUID();
+  d.settings = Object.assign({ autoLockMin: 5, icons: true }, d.settings);
   return d;
 }
 
 /* ---------- state ---------- */
 let S = null;            // { key, salt, iter, data } while unlocked
-async function save() {
+const live = () => S.data.entries.filter(e => !e.deleted);
+async function writeLocal() {
   const blob = await sealBlob(S.key, S.salt, S.iter, S.data);
   localStorage.setItem(STORE, JSON.stringify(blob));
+}
+async function save() {             // a change made by the user on this device
+  await writeLocal();
+  if (syncState().on) { markDirty(); scheduleSync(); }
 }
 function storedBlob() { try { return JSON.parse(localStorage.getItem(STORE)); } catch { return null; } }
 
@@ -354,7 +484,7 @@ function strength(pw) {
   if (/^(.)\1+$/.test(pw)) bits = Math.min(bits, 10);
   if (/^(password|qwerty|123456|abc123|letmein|welcome|iloveyou|admin)/i.test(pw)) bits = Math.min(bits, 15);
   const [label, color] = bits < 40 ? ['Weak', 'var(--danger)'] : bits < 60 ? ['Fair', 'var(--warn)'] : bits < 80 ? ['Good', 'var(--ok)'] : ['Strong', 'var(--ok)'];
-  return { bits, label, color, pct: Math.min(100, bits / 100 * 100) };
+  return { bits, label, color, pct: Math.min(100, bits) };
 }
 function bindMeter(input, bar, lbl) {
   const upd = () => { const s = strength(input.value); bar.style.width = s.pct + '%'; bar.style.background = s.color; lbl.textContent = s.label ? `${s.label} · ~${Math.round(s.bits)} bits` : ' '; };
@@ -376,7 +506,7 @@ function generate(len = 20, use = { upper: 1, lower: 1, digits: 1, symbols: 1 })
   }
 }
 
-/* ---------- clipboard ---------- */
+/* ---------- clipboard / links ---------- */
 let clipTimer;
 async function copy(text, label) {
   if (!text) return toast(label + ' is empty');
@@ -392,6 +522,28 @@ function safeUrl(u) {
   try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.href : null; } catch { return null; }
 }
 
+/* ---------- logos ---------- */
+const host = u => new URL(u).hostname.replace(/^www\./, '');
+function iconDomain(title, url) {
+  const u = safeUrl(url);
+  if (u) { const h = host(u); const s = SERVICES.find(s => host(s.url) === h); return s ? s.d : new URL(u).hostname; }
+  const n = ' ' + (title || '').toLowerCase() + ' ';
+  const s = SERVICES.find(s => s.aliases.some(a => n.includes(a.trim().length < 4 ? ' ' + a.trim() + ' ' : a)));
+  return s ? s.d : null;
+}
+const iconsOn = () => !S || S.data.settings.icons !== false;
+function avatar(title, domain) {
+  const box = el('div', { class: 'avatar', style: `background:${colorFor(title)}`, text: ((title || '').trim()[0] || '?').toUpperCase() });
+  if (domain && iconsOn()) {
+    const img = new Image();
+    img.alt = ''; img.referrerPolicy = 'no-referrer';
+    img.onload = () => { if (img.naturalWidth > 16) {   /* 16px = Google's "no logo" globe */ box.textContent = ''; box.classList.add('img'); box.append(img); } };
+    img.src = `https://www.google.com/s2/favicons?sz=64&domain=${encodeURIComponent(domain)}`;
+  }
+  return box;
+}
+function colorFor(s) { let h = 0; for (const ch of s || '') h = (h * 31 + ch.charCodeAt(0)) % 360; return `hsl(${h} 55% 45%)`; }
+
 /* ---------- setup / unlock / lock ---------- */
 const setupMeter = bindMeter($('#setupPw'), $('#setupMeter'), $('#setupMeterLabel'));
 $('#setupForm').addEventListener('submit', async e => {
@@ -403,23 +555,42 @@ $('#setupForm').addEventListener('submit', async e => {
   try {
     const salt = crypto.getRandomValues(new Uint8Array(16));
     S = { key: await deriveKey(p, salt, ITER), salt, iter: ITER, data: normalize({}) };
-    await save();
+    await writeLocal();
     $('#setupForm').reset(); setupMeter(); enterApp();
   } finally { $('#setupBtn').disabled = false; $('#setupBtn').textContent = 'Create vault'; }
 });
 
 $('#unlockForm').addEventListener('submit', async e => {
   e.preventDefault();
-  const btn = $('#unlockBtn'), err = $('#unlockErr'), blob = storedBlob();
+  const btn = $('#unlockBtn'), err = $('#unlockErr'), blob = storedBlob(), pw = $('#unlockPw').value;
   if (!validBlob(blob)) { err.textContent = 'Stored vault is damaged. Restore from a backup.'; return; }
+  // Ask Google for a sync token now, while the click still counts as a user action (popup rules).
+  const wantSync = syncState().on && !!GOOGLE_CLIENT_ID;
+  const tokP = wantSync && !tokenValid() && gisReady() ? requestToken().catch(() => null) : Promise.resolve();
   btn.disabled = true; btn.textContent = 'Unlocking…'; err.textContent = '';
-  try { S = await openBlob($('#unlockPw').value, blob); $('#unlockPw').value = ''; enterApp(); }
-  catch { err.textContent = 'Wrong master password.'; $('#unlockPw').select(); }
-  finally { btn.disabled = false; btn.textContent = 'Unlock'; }
+  try {
+    try { S = await openBlob(pw, blob); }
+    catch {
+      // The master password may have been changed on another device: try the Drive copy.
+      if (wantSync) { await tokP; if (tokenValid()) await unlockFromDrive(pw); }
+      if (!S) { err.textContent = 'Wrong master password.'; $('#unlockPw').select(); return; }
+    }
+    $('#unlockPw').value = ''; enterApp();
+  } finally { btn.disabled = false; btn.textContent = 'Unlock'; }
 });
+async function unlockFromDrive(pw) {
+  try {
+    const meta = await Drive.find(); if (!meta) return;
+    const rb = await Drive.download(meta.id); if (!validBlob(rb)) return;
+    S = await openBlob(pw, rb);
+    await writeLocal();
+    const st = syncState(); updState({ version: meta.version, syncedSeq: st.seq, last: Date.now() });
+    toast('Master password was changed on another device. This device now uses it too.');
+  } catch { S = null; }
+}
 
 function lock() {
-  S = null; closeAllDialogs();
+  S = null; needPw = null; closeAllDialogs();
   $('#list').replaceChildren(); $('#nav').replaceChildren(); $('#search').value = '';
   show('unlock'); $('#unlockPw').focus();
 }
@@ -431,18 +602,23 @@ setInterval(() => { if (S && Date.now() - lastAct > S.data.settings.autoLockMin 
 
 /* ---------- main list ---------- */
 let filter = 'All', query = '';
-function reusedSet() {
+function reusedSet(E) {
   const c = new Map();
-  for (const e of S.data.entries) if (e.password) c.set(e.password, (c.get(e.password) || 0) + 1);
+  for (const e of E) if (e.password) c.set(e.password, (c.get(e.password) || 0) + 1);
   return new Set([...c].filter(([, n]) => n > 1).map(([p]) => p));
 }
 const isWeak = e => e.password && strength(e.password).bits < 50;
-function colorFor(s) { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) % 360; return `hsl(${h} 55% 45%)`; }
 
-function enterApp() { lastAct = Date.now(); filter = 'All'; query = ''; show('app'); render(); }
+function enterApp() {
+  lastAct = Date.now(); filter = 'All'; query = ''; show('app'); render();
+  const st = syncState();
+  if (st.on && GOOGLE_CLIENT_ID) { setSync(tokenValid() ? 'busy' : 'paused'); if (tokenValid()) syncNow(); }
+  else setSync('');
+}
 
 function render() {
-  const E = S.data.entries, reused = reusedSet();
+  if (!S) return;
+  const E = live(), reused = reusedSet(E);
   const isReused = e => e.password && reused.has(e.password);
   // nav
   const nav = $('#nav'); nav.replaceChildren();
@@ -464,14 +640,14 @@ function render() {
   if (!items.length) {
     list.append(el('div', { class: 'empty' },
       el('div', { text: E.length ? 'Nothing matches.' : 'Your vault is empty.' }),
-      E.length ? null : el('div', { style: 'margin-top:12px' }, el('button', { class: 'btn primary', text: '+ Add your first login', onclick: () => openEntry() }))));
+      E.length ? null : el('div', { style: 'margin-top:12px' }, el('button', { class: 'btn primary', text: '+ Add your first login', onclick: openPicker }))));
     return;
   }
   for (const e of items) {
     const stop = fn => ev => { ev.stopPropagation(); fn(); };
     const url = safeUrl(e.url);
     list.append(el('div', { class: 'row', onclick: () => openEntry(e) },
-      el('div', { class: 'avatar', style: `background:${colorFor(e.title)}`, text: (e.title.trim()[0] || '?').toUpperCase() }),
+      avatar(e.title, iconDomain(e.title, e.url)),
       el('div', { class: 'meta' },
         el('div', { class: 't' }, e.title,
           el('span', { class: 'tag', text: e.category }),
@@ -486,24 +662,40 @@ function render() {
 }
 $('#search').addEventListener('input', e => { query = e.target.value; render(); });
 
+/* ---------- quick add picker ---------- */
+function openPicker() { $('#pickSearch').value = ''; renderTiles(); $('#pickDlg').showModal(); $('#pickSearch').focus(); }
+function renderTiles() {
+  const q = $('#pickSearch').value.trim().toLowerCase(), box = $('#tiles'); box.replaceChildren();
+  const list = SERVICES.filter(s => !q || s.aliases.some(a => a.includes(q)) || s.cat.toLowerCase().includes(q));
+  for (const c of CATS) {
+    const inCat = list.filter(s => s.cat === c); if (!inCat.length) continue;
+    box.append(el('div', { class: 'tgroup', text: c }));
+    for (const s of inCat) box.append(el('button', { type: 'button', class: 'tile', onclick: () => { $('#pickDlg').close(); openEntry(null, s); } },
+      avatar(s.name, s.d), el('span', { text: s.name })));
+  }
+  if (!list.length) box.append(el('div', { class: 'muted small', style: 'grid-column:1/-1', text: 'Not in the list. Use “Something else…”.' }));
+}
+$('#pickSearch').addEventListener('input', renderTiles);
+$('#customBtn').addEventListener('click', () => { const q = $('#pickSearch').value.trim(); $('#pickDlg').close(); openEntry(null, q ? { name: q, cat: CATS.includes(filter) ? filter : 'Other', url: '' } : null); });
+$('#newBtn').addEventListener('click', openPicker);
+
 /* ---------- entry dialog ---------- */
 for (const c of CATS) $('#fCat').append(el('option', { value: c, text: c }));
 const fMeter = bindMeter($('#fPass'), $('#fMeter'), $('#fMeterLabel'));
 let editing = null;
-function openEntry(e = null) {
+function openEntry(e = null, tpl = null) {
   editing = e;
   $('#entryTitle').textContent = e ? 'Edit login' : 'New login';
-  $('#fTitle').value = e?.title || '';
-  $('#fCat').value = e?.category || (CATS.includes(filter) ? filter : 'Other');
+  $('#fTitle').value = e?.title || tpl?.name || '';
+  $('#fCat').value = e?.category || tpl?.cat || (CATS.includes(filter) ? filter : 'Other');
   $('#fUser').value = e?.username || '';
   $('#fPass').value = e?.password || ''; $('#fPass').type = 'password'; $('#fShow').textContent = 'Show';
-  $('#fUrl').value = e?.url || '';
+  $('#fUrl').value = e?.url || tpl?.url || '';
   $('#fNotes').value = e?.notes || '';
   $('#fUpdated').textContent = e?.updated ? 'Last changed ' + new Date(e.updated).toLocaleString() : '';
   $('#fDelete').hidden = !e;
-  fMeter(); $('#entryDlg').showModal(); $('#fTitle').focus();
+  fMeter(); $('#entryDlg').showModal(); (tpl ? $('#fUser') : $('#fTitle')).focus();
 }
-$('#newBtn').addEventListener('click', () => openEntry());
 $('#fShow').addEventListener('click', () => { const p = $('#fPass'); const h = p.type === 'password'; p.type = h ? 'text' : 'password'; $('#fShow').textContent = h ? 'Hide' : 'Show'; });
 $('#fGen').addEventListener('click', () => { $('#fPass').value = generate(20); $('#fPass').type = 'text'; $('#fShow').textContent = 'Hide'; fMeter(); });
 $('#entryForm').addEventListener('submit', async ev => {
@@ -513,13 +705,17 @@ $('#entryForm').addEventListener('submit', async ev => {
     password: $('#fPass').value, url: $('#fUrl').value.trim(), notes: $('#fNotes').value, updated: Date.now()
   };
   if (!rec.title) return;
-  if (editing) Object.assign(editing, rec);
-  else S.data.entries.push({ id: crypto.randomUUID(), created: Date.now(), ...rec });
+  if (editing) {
+    const i = S.data.entries.findIndex(x => x.id === editing.id);   // a sync may have replaced the object
+    const merged = { ...(i >= 0 ? S.data.entries[i] : editing), ...rec };
+    if (i >= 0) S.data.entries[i] = merged; else S.data.entries.push(merged);
+  } else S.data.entries.push({ id: crypto.randomUUID(), created: Date.now(), ...rec });
   await save(); $('#entryDlg').close(); render(); toast('Saved');
 });
 $('#fDelete').addEventListener('click', async () => {
   if (!editing || !confirm(`Delete "${editing.title}"? This cannot be undone.`)) return;
-  S.data.entries = S.data.entries.filter(x => x !== editing);
+  const i = S.data.entries.findIndex(x => x.id === editing.id);
+  if (i >= 0) S.data.entries[i] = { id: editing.id, deleted: true, updated: Date.now() };  // kept so other devices delete it too
   await save(); $('#entryDlg').close(); render(); toast('Deleted');
 });
 
@@ -536,8 +732,12 @@ $('#gCopy').addEventListener('click', () => copy($('#gOut').textContent, 'Passwo
 $('#genBtn').addEventListener('click', () => { regen(); $('#genDlg').showModal(); });
 
 /* ---------- settings ---------- */
-$('#settingsBtn').addEventListener('click', () => { $('#sLock').value = String(S.data.settings.autoLockMin); $('#cpForm').reset(); $('#cpErr').textContent = ''; cpMeter(); $('#setDlg').showModal(); });
-$('#sLock').addEventListener('change', async e => { S.data.settings.autoLockMin = +e.target.value; await save(); toast('Saved'); });
+$('#settingsBtn').addEventListener('click', () => {
+  $('#sLock').value = String(S.data.settings.autoLockMin); $('#sIcons').checked = S.data.settings.icons !== false;
+  $('#cpForm').reset(); $('#cpErr').textContent = ''; cpMeter(); renderSyncSettings(); $('#setDlg').showModal();
+});
+$('#sLock').addEventListener('change', async e => { S.data.settings.autoLockMin = +e.target.value; await writeLocal(); toast('Saved'); });
+$('#sIcons').addEventListener('change', async e => { S.data.settings.icons = e.target.checked; await writeLocal(); render(); });
 $('#sExport').addEventListener('click', () => {
   const raw = localStorage.getItem(STORE);
   const a = el('a', { href: URL.createObjectURL(new Blob([raw], { type: 'application/json' })), download: `vault-backup-${new Date().toISOString().slice(0, 10)}.json` });
@@ -553,43 +753,261 @@ $('#cpForm').addEventListener('submit', async e => {
   btn.disabled = true; err.textContent = '';
   try {
     try { await openBlob($('#cpOld').value, storedBlob()); } catch { err.textContent = 'Current master password is wrong.'; return; }
+    if (syncState().on && tokenValid()) await syncNow();    // pull other devices' changes with the old key first
     const salt = crypto.getRandomValues(new Uint8Array(16));
     S.key = await deriveKey(n, salt, ITER); S.salt = salt; S.iter = ITER;
+    if (syncState().on) updState({ keepLocalKey: true });
     await save(); $('#cpForm').reset(); cpMeter();
-    toast('Master password changed. Download a new backup.');
+    toast(syncState().on ? 'Master password changed. Your other devices will ask for the new one.' : 'Master password changed. Download a new backup.');
   } finally { btn.disabled = false; }
 });
 $('#sWipe').addEventListener('click', () => {
-  const t = prompt('This permanently deletes the vault stored in this browser. Backup files you downloaded are not affected.\n\nType DELETE to confirm.');
+  const t = prompt('This permanently deletes the vault stored on this device. Backup files and the copy in Google Drive are not affected.\n\nType DELETE to confirm.');
   if (t !== 'DELETE') return;
-  localStorage.removeItem(STORE); S = null; closeAllDialogs(); show('setup');
+  localStorage.removeItem(STORE); updState({ on: false, version: null }); S = null; closeAllDialogs(); show('setup');
 });
 
-/* ---------- restore backup ---------- */
-let pendingImport = null;
+/* ---------- restore (backup file or Google Drive) ---------- */
+let pendingImport = null, pendingDrive = null;
 document.addEventListener('click', e => { if (e.target.closest('[data-action="import"]')) { $('#impInput').value = ''; $('#impInput').click(); } });
 $('#impInput').addEventListener('change', async e => {
   const f = e.target.files[0]; if (!f) return;
   let b; try { b = JSON.parse(await f.text()); } catch { b = null; }
   if (!validBlob(b)) return alert('That file is not a vault backup.');
-  pendingImport = b;
-  $('#impFile').textContent = f.name; $('#impPw').value = ''; $('#impErr').textContent = '';
-  $('#impWarn').hidden = !localStorage.getItem(STORE);
-  $('#setDlg').open && $('#setDlg').close();
-  $('#impDlg').showModal(); $('#impPw').focus();
+  openRestore(b, null, f.name);
 });
+function openRestore(blob, driveMeta, label) {
+  pendingImport = blob; pendingDrive = driveMeta;
+  $('#impFile').textContent = label; $('#impPw').value = ''; $('#impErr').textContent = '';
+  $('#impWarn').hidden = !localStorage.getItem(STORE);
+  if ($('#setDlg').open) $('#setDlg').close();
+  $('#impDlg').showModal(); $('#impPw').focus();
+}
 $('#impForm').addEventListener('submit', async e => {
   e.preventDefault();
   const btn = $('#impBtn'); btn.disabled = true; $('#impErr').textContent = '';
   try {
-    let opened; try { opened = await openBlob($('#impPw').value, pendingImport); } catch { $('#impErr').textContent = 'Wrong password for this backup.'; return; }
-    S = opened; await save(); pendingImport = null; $('#impDlg').close(); enterApp(); toast('Backup restored');
+    let opened; try { opened = await openBlob($('#impPw').value, pendingImport); } catch { $('#impErr').textContent = 'Wrong master password for this vault.'; return; }
+    S = opened; await writeLocal();
+    if (pendingDrive) { const st = syncState(); updState({ on: true, version: pendingDrive.version, syncedSeq: st.seq, last: Date.now(), keepLocalKey: false }); }
+    else if (syncState().on) markDirty();
+    pendingImport = pendingDrive = null; $('#impDlg').close(); enterApp(); toast('Vault restored');
   } finally { btn.disabled = false; }
 });
+$('#driveRestoreBtn').addEventListener('click', () => {
+  const err = $('#setupErr'); err.textContent = '';
+  requestToken().then(async () => {
+    const meta = await Drive.find();
+    if (!meta) { err.textContent = 'There is no vault in this Google account’s Drive yet. Create one here, or connect Google Drive on the device that has your vault first.'; return; }
+    const rb = await Drive.download(meta.id);
+    if (!validBlob(rb)) { err.textContent = 'The vault in Google Drive looks damaged.'; return; }
+    openRestore(rb, meta, 'From Google Drive');
+  }).catch(e => { err.textContent = e.message === 'cancelled' ? 'Google sign-in was cancelled.' : 'Could not reach Google Drive. Check your internet connection.'; });
+});
+
+/* ======================================================================
+   Google Drive sync
+   The vault is encrypted on the device, then stored as one file in the app's
+   hidden Drive folder (appDataFolder). Entries are merged by id, newest edit wins;
+   deletions are kept as markers so they spread to other devices.
+   ====================================================================== */
+function syncState() {
+  let s; try { s = JSON.parse(localStorage.getItem(SYNC_KEY)); } catch {}
+  return Object.assign({ on: false, version: null, seq: 0, syncedSeq: 0, last: 0, keepLocalKey: false }, s);
+}
+function updState(p) { localStorage.setItem(SYNC_KEY, JSON.stringify(Object.assign(syncState(), p))); }
+function markDirty() { updState({ seq: syncState().seq + 1 }); }
+
+/* --- Google sign-in (token only lives in memory) --- */
+let tok = null, tokenClient = null, tokWaiters = [];
+const gisReady = () => !!(window.google && google.accounts && google.accounts.oauth2);
+const tokenValid = () => !!tok && Date.now() < tok.exp;
+function settleToken(err) { const w = tokWaiters.splice(0); w.forEach(x => err ? x.rej(err) : x.res()); }
+function requestToken() {
+  return new Promise((res, rej) => {
+    if (!GOOGLE_CLIENT_ID) return rej(new Error('not configured'));
+    if (!gisReady()) return rej(new Error('Google sign-in has not loaded yet. Try again in a moment.'));
+    if (!tokenClient) tokenClient = google.accounts.oauth2.initTokenClient({
+      client_id: GOOGLE_CLIENT_ID, scope: DRIVE_SCOPE,
+      callback: r => {
+        if (r.error || !google.accounts.oauth2.hasGrantedAllScopes(r, DRIVE_SCOPE)) return settleToken(new Error('cancelled'));
+        tok = { access: r.access_token, exp: Date.now() + (Number(r.expires_in) - 60) * 1000 };
+        settleToken();
+      },
+      error_callback: () => settleToken(new Error('cancelled')),
+    });
+    tokWaiters.push({ res, rej });
+    tokenClient.requestAccessToken({ prompt: '' });
+  });
+}
+
+/* --- Drive REST calls --- */
+const DRIVE = 'https://www.googleapis.com/drive/v3', UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
+async function gfetch(url, opts = {}) {
+  const r = await fetch(url, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + tok.access } });
+  if (r.status === 401) { tok = null; const e = new Error('auth'); e.auth = true; throw e; }
+  if (!r.ok) throw new Error('Drive error ' + r.status);
+  return r;
+}
+const Drive = {
+  async find() {
+    const q = encodeURIComponent(`name='${DRIVE_FILE}' and trashed=false`);
+    const j = await (await gfetch(`${DRIVE}/files?spaces=appDataFolder&q=${q}&fields=files(id,version)&orderBy=modifiedTime desc&pageSize=10`)).json();
+    return j.files && j.files[0] || null;
+  },
+  async download(id) { return (await gfetch(`${DRIVE}/files/${id}?alt=media`)).json(); },
+  async create(blob) {
+    const b = 'vault' + crypto.randomUUID();
+    const body = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: DRIVE_FILE, parents: ['appDataFolder'] })}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(blob)}\r\n--${b}--`;
+    return (await gfetch(`${UPLOAD}/files?uploadType=multipart&fields=id,version`, { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body })).json();
+  },
+  async update(id, blob) {
+    return (await gfetch(`${UPLOAD}/files/${id}?uploadType=media&fields=id,version`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(blob) })).json();
+  },
+};
+
+/* --- merging --- */
+function mergeEntries(a, b) {
+  const m = new Map();
+  for (const e of [...a, ...b]) { const cur = m.get(e.id); if (!cur || (e.updated || 0) > (cur.updated || 0)) m.set(e.id, e); }
+  const cutoff = Date.now() - TOMBSTONE_DAYS * 864e5;
+  return [...m.values()].filter(e => !(e.deleted && e.updated < cutoff));
+}
+const sig = E => JSON.stringify([...E].sort((x, y) => x.id < y.id ? -1 : 1).map(e => [e.id, e.updated || 0, !!e.deleted]));
+
+/* --- the sync itself --- */
+let syncing = false, syncAgain = false, needPw = null, syncTimer;
+function scheduleSync() { clearTimeout(syncTimer); syncTimer = setTimeout(syncNow, 1200); }
+async function syncNow() {
+  const st = syncState();
+  if (!S || !st.on || !GOOGLE_CLIENT_ID) return;
+  if (!tokenValid()) return setSync('paused');
+  if (needPw) return setSync('needpw');
+  if (syncing) { syncAgain = true; return; }
+  syncing = true; setSync('busy');
+  const cur = S;
+  try {
+    const meta = await Drive.find();
+    if (S !== cur) return;
+    if (!meta) {
+      const seq = syncState().seq;
+      const m = await Drive.create(await sealBlob(S.key, S.salt, S.iter, S.data));
+      updState({ version: m.version, syncedSeq: seq, last: Date.now(), keepLocalKey: false });
+      return setSync('ok');
+    }
+    let remoteSig = null;
+    if (meta.version !== st.version) {
+      const rb = await Drive.download(meta.id);
+      if (S !== cur) return;
+      if (!validBlob(rb)) throw new Error('The vault in Google Drive looks damaged');
+      if (!sameKey(rb)) { needPw = { blob: rb, meta }; setSync('needpw'); openMergeDlg(); return; }
+      const rd = await openWithCurrentKey(rb);
+      if (S !== cur) return;
+      const before = sig(S.data.entries);
+      S.data.entries = mergeEntries(S.data.entries, rd.entries);
+      remoteSig = sig(rd.entries);
+      if (sig(S.data.entries) !== before) { await writeLocal(); render(); }
+    }
+    const st2 = syncState();
+    const mustUpload = st2.seq > st2.syncedSeq || (remoteSig !== null && remoteSig !== sig(S.data.entries));
+    if (mustUpload) {
+      const seq = st2.seq;
+      const m = await Drive.update(meta.id, await sealBlob(S.key, S.salt, S.iter, S.data));
+      updState({ version: m.version, syncedSeq: seq, last: Date.now(), keepLocalKey: false });
+    } else updState({ version: meta.version, last: Date.now() });
+    setSync('ok');
+  } catch (e) {
+    console.warn('sync', e);
+    setSync(e.auth ? 'paused' : (e instanceof TypeError || navigator.onLine === false) ? 'offline' : 'err');
+  } finally {
+    syncing = false;
+    if (syncAgain) { syncAgain = false; syncNow(); }
+  }
+}
+
+/* --- Drive vault with another master password --- */
+function openMergeDlg() {
+  if ($('#mergeDlg').open) return;
+  $('#mergeText').textContent = syncState().keepLocalKey
+    ? 'The vault in Google Drive still uses your previous master password. Enter that previous password to combine both. Google Drive will then switch to your new master password.'
+    : 'The vault in your Google Drive uses a different master password (for example, it was changed on another device). Enter it to combine both vaults. This device will then use the same master password as Google Drive.';
+  $('#mergePw').value = ''; $('#mergeErr').textContent = '';
+  $('#mergeDlg').showModal(); $('#mergePw').focus();
+}
+$('#mergeForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (!needPw || !S) return $('#mergeDlg').close();
+  const btn = $('#mergeBtn'); btn.disabled = true; $('#mergeErr').textContent = '';
+  try {
+    let o; try { o = await openBlob($('#mergePw').value, needPw.blob); } catch { $('#mergeErr').textContent = 'Wrong password for the Google Drive vault.'; return; }
+    S.data.entries = mergeEntries(S.data.entries, o.data.entries);
+    if (!syncState().keepLocalKey) { S.key = o.key; S.salt = o.salt; S.iter = o.iter; }
+    await writeLocal();
+    updState({ version: needPw.meta.version }); markDirty();
+    needPw = null; $('#mergeDlg').close(); render(); toast('Combined with Google Drive');
+    syncNow();
+  } finally { btn.disabled = false; }
+});
+$('#mergeCancel').addEventListener('click', () => {
+  $('#mergeDlg').close();
+  if (syncState().version == null) { needPw = null; updState({ on: false }); setSync(''); toast('Google Drive sync turned off'); }
+});
+
+/* --- connect / disconnect / status --- */
+function connectDrive() {
+  requestToken().then(async () => {
+    updState({ on: true, version: null }); markDirty(); renderSyncSettings();
+    await syncNow(); renderSyncSettings();
+  }).catch(e => toast(e.message === 'cancelled' ? 'Google sign-in was cancelled' : e.message));
+}
+function disconnectDrive() {
+  if (!confirm('Stop syncing this device with Google Drive? The vault stays on this device and in Google Drive.')) return;
+  updState({ on: false, version: null, keepLocalKey: false }); needPw = null;
+  if (tok && gisReady()) google.accounts.oauth2.revoke(tok.access, () => {});
+  tok = null; setSync(''); renderSyncSettings(); toast('Google Drive sync turned off on this device');
+}
+let syncKind = '';
+function setSync(kind) {
+  syncKind = kind;
+  const b = $('#syncBtn'), st = syncState();
+  b.hidden = !(st.on && GOOGLE_CLIENT_ID) || !kind;
+  b.dataset.kind = kind;
+  b.textContent = { ok: '✓ Synced', busy: 'Syncing…', paused: 'Sync paused · tap', offline: 'Offline', err: 'Sync failed · retry', needpw: 'Sync needs password' }[kind] || '';
+  b.title = st.last ? 'Last synced ' + new Date(st.last).toLocaleString() : '';
+  if ($('#setDlg').open) renderSyncSettings();
+}
+$('#syncBtn').addEventListener('click', () => {
+  if (syncKind === 'needpw' && needPw) return openMergeDlg();
+  if (!tokenValid()) return requestToken().then(syncNow, e => toast(e.message === 'cancelled' ? 'Google sign-in was cancelled' : e.message));
+  syncNow();
+});
+function renderSyncSettings() {
+  const box = $('#syncSection'), st = syncState(); box.replaceChildren();
+  if (!GOOGLE_CLIENT_ID) { box.append(el('div', { class: 'muted small', text: 'Not set up yet: the app needs a Google client ID before it can sync.' })); return; }
+  if (!st.on) {
+    box.append(el('div', { class: 'muted small', style: 'margin-bottom:10px', text: 'Keep this vault the same on your phone and PC. Only the encrypted vault is stored, in a hidden app folder in your Google Drive.' }),
+      el('button', { type: 'button', class: 'btn primary', text: 'Connect Google Drive', onclick: connectDrive }));
+    return;
+  }
+  box.append(el('div', { class: 'small', text: st.last ? 'Connected · last synced ' + new Date(st.last).toLocaleString() : 'Connected · not synced yet' }),
+    el('div', { style: 'margin-top:10px;display:flex;gap:8px;flex-wrap:wrap' },
+      el('button', { type: 'button', class: 'btn', text: 'Sync now', onclick: () => $('#syncBtn').click() }),
+      el('button', { type: 'button', class: 'btn', text: 'Disconnect this device', onclick: disconnectDrive })));
+}
+// Pull changes from other devices while the app is open.
+setInterval(() => { if (S && syncState().on && tokenValid() && document.visibilityState === 'visible') syncNow(); }, 60000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S && syncState().on && tokenValid()) syncNow(); });
+addEventListener('online', () => { if (S && syncState().on && tokenValid()) syncNow(); });
 
 /* ---------- start ---------- */
 if (!crypto.subtle) { document.body.textContent = 'This browser does not support the encryption this app needs. Open it in a current Chrome, Edge, Firefox or Safari.'; }
-else show(localStorage.getItem(STORE) ? 'unlock' : 'setup');
+else {
+  if (GOOGLE_CLIENT_ID) {
+    document.head.append(el('script', { src: 'https://accounts.google.com/gsi/client', async: '' }));
+    $('#driveRestoreBtn').hidden = false;
+  }
+  show(localStorage.getItem(STORE) ? 'unlock' : 'setup');
+}
 </script>
 </body>
 </html>
