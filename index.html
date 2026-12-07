@@ -63,6 +63,7 @@
   .top{position:sticky;top:0;z-index:5;display:flex;gap:8px;align-items:center;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
   .brand{font-weight:700;display:flex;align-items:center;gap:8px;margin-right:6px}
   .brand .logo{width:30px;height:30px;margin:0}
+  .brand span{max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .top input[type=search]{max-width:420px;flex:1}
   .spacer{flex:1}
   #syncBtn{font-size:13px}
@@ -142,8 +143,10 @@
 <section id="setup" class="center" hidden>
   <form class="card" id="setupForm" autocomplete="off">
     <img class="logo" src="icon.svg" alt="">
-    <h1>Create your vault</h1>
+    <h1 id="setupTitle">Create your vault</h1>
     <div class="muted small">Choose one master password. It encrypts everything stored here.</div>
+    <label for="setupName">Vault name</label>
+    <input id="setupName" maxlength="40" placeholder="e.g. My vault, Anna" autocomplete="off">
     <label for="setupPw">Master password</label>
     <input id="setupPw" type="password" autocomplete="new-password" required>
     <div class="meter"><i id="setupMeter"></i></div>
@@ -158,6 +161,7 @@
       <button type="button" class="btn sm" id="driveRestoreBtn" hidden>Get it from Google Drive</button>
       <button type="button" class="btn sm" data-action="import">Restore from a backup file</button>
     </div>
+    <div class="alt" id="setupBack" hidden><button type="button" class="btn sm" id="setupCancel">← Back to my vaults</button></div>
   </form>
 </section>
 
@@ -165,19 +169,24 @@
 <section id="unlock" class="center" hidden>
   <form class="card" id="unlockForm" autocomplete="off">
     <img class="logo" src="icon.svg" alt="">
-    <h1>Vault locked</h1>
-    <div class="muted small">Enter your master password to unlock.</div>
+    <h1 id="unlockTitle">Vault locked</h1>
+    <div class="muted small">Enter the master password of this vault to unlock it.</div>
+    <div id="vaultPick" hidden>
+      <label for="vaultSel">Vault</label>
+      <select id="vaultSel"></select>
+    </div>
     <label for="unlockPw">Master password</label>
     <input id="unlockPw" type="password" autocomplete="current-password" required autofocus>
     <div class="err" id="unlockErr"></div>
     <button class="btn primary" style="width:100%;justify-content:center" id="unlockBtn">Unlock</button>
+    <div class="alt"><button type="button" class="btn sm" data-action="newvault">+ New vault</button></div>
   </form>
 </section>
 
 <!-- Unlocked -->
 <section id="app" hidden>
   <div class="top">
-    <div class="brand"><img class="logo" src="icon.svg" alt=""><span>Vault</span></div>
+    <div class="brand"><img class="logo" src="icon.svg" alt=""><span id="brandName">Vault</span></div>
     <input type="search" id="search" placeholder="Search…" autocomplete="off">
     <div class="spacer"></div>
     <button class="btn sm" id="syncBtn" hidden></button>
@@ -262,6 +271,15 @@
 <dialog id="setDlg">
   <div class="body">
     <h2>Settings</h2>
+    <b>Vaults</b>
+    <div class="muted small" style="margin:4px 0 0">Each vault has its own master password and its own logins.</div>
+    <label for="sName">Name of this vault</label>
+    <input id="sName" maxlength="40" autocomplete="off">
+    <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+      <button type="button" class="btn" id="sSwitch">Switch vault</button>
+      <button type="button" class="btn" data-action="newvault">+ New vault</button>
+    </div>
+    <hr>
     <b>Google Drive sync</b>
     <div id="syncSection" style="margin-top:6px"></div>
     <hr>
@@ -317,6 +335,16 @@
 </dialog>
 <input type="file" id="impInput" accept=".json,application/json" hidden>
 
+<!-- Pick one of several vaults stored in Google Drive -->
+<dialog id="drivePickDlg">
+  <div class="body">
+    <h2>Vaults in Google Drive</h2>
+    <div class="muted small">Choose the vault to put on this device.</div>
+    <div id="drivePickList" style="display:grid;gap:8px;margin-top:14px"></div>
+    <div class="foot"><button type="button" class="btn" data-close>Cancel</button></div>
+  </div>
+</dialog>
+
 <!-- Combine with a Drive vault that uses another master password -->
 <dialog id="mergeDlg">
   <form id="mergeForm" autocomplete="off">
@@ -340,11 +368,35 @@
 // OAuth client ID from Google Cloud (not a secret). Empty = Google Drive sync is hidden.
 const GOOGLE_CLIENT_ID = '378127012250-v28kule7uigh8u7upetctmrc88npm776.apps.googleusercontent.com';
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
-const DRIVE_FILE = 'vault.json';
+
+/* ---------- vaults ----------
+   Each vault has its own master password, its own storage keys on this device and its
+   own file in Google Drive. The first vault ('main') keeps the original key names. */
+const VAULTS_KEY = 'personal-vault.vaults', CURRENT_KEY = 'personal-vault.current';
+let VID = 'main', STORE, SYNC_KEY, DRIVE_FILE;
+function keysFor(id) {
+  return id === 'main'
+    ? { store: 'personal-vault.v1', sync: 'personal-vault.sync', file: 'vault.json' }
+    : { store: 'personal-vault.v1.' + id, sync: 'personal-vault.sync.' + id, file: 'vault-' + id + '.json' };
+}
+function useVault(id) { VID = id; ({ store: STORE, sync: SYNC_KEY, file: DRIVE_FILE } = keysFor(id)); }
+function vaultList() {
+  let l; try { l = JSON.parse(localStorage.getItem(VAULTS_KEY)); } catch {}
+  if (!Array.isArray(l)) l = localStorage.getItem(keysFor('main').store) ? [{ id: 'main', name: 'My vault' }] : [];
+  return l.filter(v => v && /^[a-z0-9]+$/.test(v.id));
+}
+function saveVaultList(l) { localStorage.setItem(VAULTS_KEY, JSON.stringify(l)); }
+function listVault(id, name) {
+  const l = vaultList(), v = l.find(x => x.id === id);
+  if (v) v.name = name || v.name; else l.push({ id, name: name || 'Vault' });
+  saveVaultList(l); localStorage.setItem(CURRENT_KEY, id);
+}
+const vaultName = (id = VID) => (vaultList().find(v => v.id === id) || {}).name || 'Vault';
+const hasData = id => !!localStorage.getItem(keysFor(id).store);
+const newVaultId = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(16).padStart(2, '0')).join('');
+useVault('main');
 
 /* ---------- constants ---------- */
-const STORE = 'personal-vault.v1';
-const SYNC_KEY = 'personal-vault.sync';
 const ITER = 600000;              // PBKDF2-SHA256 iterations (OWASP 2023+ guidance)
 const CATS = ['Email','Banking','Trading','Social','Shopping','Work','Government','Other'];
 const CLIP_CLEAR_MS = 30000;
@@ -472,8 +524,8 @@ function normalize(d) {
 let S = null;            // { key, salt, iter, data } while unlocked
 const live = () => S.data.entries.filter(e => !e.deleted);
 async function writeLocal() {
-  const blob = await sealBlob(S.key, S.salt, S.iter, S.data);
-  localStorage.setItem(STORE, JSON.stringify(blob));
+  const k = STORE, blob = await sealBlob(S.key, S.salt, S.iter, S.data);
+  localStorage.setItem(k, JSON.stringify(blob));
 }
 async function save() {             // a change made by the user on this device
   await writeLocal();
@@ -565,6 +617,10 @@ $('#setupForm').addEventListener('submit', async e => {
     const salt = crypto.getRandomValues(new Uint8Array(16));
     S = { key: await deriveKey(p, salt, ITER), salt, iter: ITER, data: normalize({}) };
     await writeLocal();
+    const others = vaultList();
+    listVault(VID, $('#setupName').value.trim() || (others.length ? 'Vault ' + (others.length + 1) : 'My vault'));
+    // A new vault syncs to the same Google account when another vault on this device already does.
+    if (others.some(v => { try { return JSON.parse(localStorage.getItem(keysFor(v.id).sync)).on; } catch { return false; } })) updState({ on: true });
     $('#setupForm').reset(); setupMeter(); enterApp();
   } finally { $('#setupBtn').disabled = false; $('#setupBtn').textContent = 'Create vault'; }
 });
@@ -601,8 +657,35 @@ async function unlockFromDrive(pw) {
 function lock() {
   S = null; needPw = null; closeAllDialogs();
   $('#list').replaceChildren(); $('#nav').replaceChildren(); $('#search').value = '';
+  showUnlock();
+}
+// Unlock screen for the current vault, with a picker when there are several.
+function showUnlock() {
+  const l = vaultList().filter(v => hasData(v.id));
+  if (!l.length) return showSetup(false);
+  if (!l.some(v => v.id === VID)) useVault(l[0].id);
+  $('#unlockTitle').textContent = l.length > 1 ? vaultName() : 'Vault locked';
+  $('#vaultPick').hidden = l.length < 2;
+  $('#vaultSel').replaceChildren(...l.map(v => el('option', { value: v.id, text: v.name })));
+  $('#vaultSel').value = VID;
+  $('#unlockPw').value = ''; $('#unlockErr').textContent = '';
   show('unlock'); $('#unlockPw').focus();
 }
+$('#vaultSel').addEventListener('change', e => {
+  useVault(e.target.value); localStorage.setItem(CURRENT_KEY, VID); showUnlock();
+});
+// Setup screen, either for the very first vault or for an extra one.
+function showSetup(extra) {
+  if (extra) useVault(newVaultId()); else if (!vaultList().length) useVault('main');
+  $('#setupForm').reset(); setupMeter(); $('#setupErr').textContent = '';
+  const first = !vaultList().some(v => hasData(v.id));
+  $('#setupTitle').textContent = first ? 'Create your vault' : 'Create another vault';
+  $('#setupName').value = first ? 'My vault' : '';
+  $('#setupBack').hidden = first;
+  show('setup'); (first ? $('#setupPw') : $('#setupName')).focus();
+}
+document.addEventListener('click', e => { if (e.target.closest('[data-action="newvault"]')) { if (S) lock(); showSetup(true); } });
+$('#setupCancel').addEventListener('click', () => { useVault(localStorage.getItem(CURRENT_KEY) || 'main'); showUnlock(); });
 $('#lockBtn').addEventListener('click', lock);
 
 let lastAct = Date.now();
@@ -619,7 +702,10 @@ function reusedSet(E) {
 const isWeak = e => e.password && strength(e.password).bits < 50;
 
 function enterApp() {
-  lastAct = Date.now(); filter = 'All'; query = ''; show('app'); render();
+  lastAct = Date.now(); filter = 'All'; query = '';
+  localStorage.setItem(CURRENT_KEY, VID);
+  $('#brandName').textContent = vaultName(); $('#search').placeholder = 'Search ' + vaultName() + '…';
+  show('app'); render();
   const st = syncState();
   if (st.on && GOOGLE_CLIENT_ID) { setSync(tokenValid() ? 'busy' : 'paused'); if (tokenValid()) syncNow(); }
   else setSync('');
@@ -742,14 +828,22 @@ $('#genBtn').addEventListener('click', () => { regen(); $('#genDlg').showModal()
 
 /* ---------- settings ---------- */
 $('#settingsBtn').addEventListener('click', () => {
+  $('#sName').value = vaultName();
   $('#sLock').value = String(S.data.settings.autoLockMin); $('#sIcons').checked = S.data.settings.icons !== false;
   $('#cpForm').reset(); $('#cpErr').textContent = ''; cpMeter(); renderSyncSettings(); $('#setDlg').showModal();
 });
+$('#sName').addEventListener('change', e => {
+  const n = e.target.value.trim(); if (!n) { e.target.value = vaultName(); return; }
+  listVault(VID, n); $('#brandName').textContent = n; $('#search').placeholder = 'Search ' + n + '…';
+  if (syncState().on) scheduleSync();
+  toast('Vault renamed');
+});
+$('#sSwitch').addEventListener('click', lock);
 $('#sLock').addEventListener('change', async e => { S.data.settings.autoLockMin = +e.target.value; await writeLocal(); toast('Saved'); });
 $('#sIcons').addEventListener('change', async e => { S.data.settings.icons = e.target.checked; await writeLocal(); render(); });
 $('#sExport').addEventListener('click', () => {
   const raw = localStorage.getItem(STORE);
-  const a = el('a', { href: URL.createObjectURL(new Blob([raw], { type: 'application/json' })), download: `vault-backup-${new Date().toISOString().slice(0, 10)}.json` });
+  const a = el('a', { href: URL.createObjectURL(new Blob([raw], { type: 'application/json' })), download: `${vaultName().replace(/[^\w-]+/g, '-')}-backup-${new Date().toISOString().slice(0, 10)}.json` });
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   toast('Encrypted backup downloaded');
 });
@@ -771,9 +865,11 @@ $('#cpForm').addEventListener('submit', async e => {
   } finally { btn.disabled = false; }
 });
 $('#sWipe').addEventListener('click', () => {
-  const t = prompt('This permanently deletes the vault stored on this device. Backup files and the copy in Google Drive are not affected.\n\nType DELETE to confirm.');
+  const t = prompt(`This permanently deletes the vault "${vaultName()}" stored on this device. Backup files and the copy in Google Drive are not affected.\n\nType DELETE to confirm.`);
   if (t !== 'DELETE') return;
-  localStorage.removeItem(STORE); updState({ on: false, version: null }); S = null; closeAllDialogs(); show('setup');
+  localStorage.removeItem(STORE); localStorage.removeItem(SYNC_KEY);
+  saveVaultList(vaultList().filter(v => v.id !== VID));
+  S = null; needPw = null; closeAllDialogs(); showUnlock();
 });
 
 /* ---------- restore (backup file or Google Drive) ---------- */
@@ -797,8 +893,10 @@ $('#impForm').addEventListener('submit', async e => {
   const btn = $('#impBtn'); btn.disabled = true; $('#impErr').textContent = '';
   try {
     let opened; try { opened = await openBlob($('#impPw').value, pendingImport); } catch { $('#impErr').textContent = 'Wrong master password for this vault.'; return; }
+    if (pendingDrive) useVault(pendingDrive.vid);
     S = opened; await writeLocal();
-    if (pendingDrive) { const st = syncState(); updState({ on: true, version: pendingDrive.version, syncedSeq: st.seq, last: Date.now(), keepLocalKey: false }); }
+    listVault(VID, pendingDrive ? pendingDrive.name : (vaultList().some(v => v.id === VID) ? vaultName() : $('#setupName').value.trim() || 'Restored vault'));
+    if (pendingDrive) { const st = syncState(); updState({ on: true, version: pendingDrive.version, syncedSeq: st.seq, last: Date.now(), keepLocalKey: false, driveName: pendingDrive.name }); }
     else if (syncState().on) markDirty();
     pendingImport = pendingDrive = null; $('#impDlg').close(); enterApp(); toast('Vault restored');
   } finally { btn.disabled = false; }
@@ -806,13 +904,22 @@ $('#impForm').addEventListener('submit', async e => {
 $('#driveRestoreBtn').addEventListener('click', () => {
   const err = $('#setupErr'); err.textContent = '';
   requestToken().then(async () => {
-    const meta = await Drive.find();
-    if (!meta) { err.textContent = 'There is no vault in this Google account’s Drive yet. Create one here, or connect Google Drive on the device that has your vault first.'; return; }
-    const rb = await Drive.download(meta.id);
-    if (!validBlob(rb)) { err.textContent = 'The vault in Google Drive looks damaged.'; return; }
-    openRestore(rb, meta, 'From Google Drive');
+    const all = await Drive.list();
+    if (!all.length) { err.textContent = 'There is no vault in this Google account’s Drive yet. Create one here, or connect Google Drive on the device that has your vault first.'; return; }
+    const todo = all.filter(m => !hasData(m.vid));
+    if (!todo.length) { err.textContent = 'Every vault in this Google Drive is already on this device.'; return; }
+    if (todo.length === 1) return restoreFromDrive(todo[0]);
+    $('#drivePickList').replaceChildren(...todo.map(m => el('button', { type: 'button', class: 'btn', style: 'justify-content:flex-start', text: m.name,
+      onclick: () => { $('#drivePickDlg').close(); restoreFromDrive(m).catch(() => err.textContent = 'Could not reach Google Drive. Check your internet connection.'); } })));
+    $('#drivePickDlg').showModal();
   }).catch(e => { err.textContent = e.message === 'cancelled' ? 'Google sign-in was cancelled.' : 'Could not reach Google Drive. Check your internet connection.'; });
 });
+
+async function restoreFromDrive(meta) {
+  const rb = await Drive.download(meta.id);
+  if (!validBlob(rb)) { $('#setupErr').textContent = 'The vault in Google Drive looks damaged.'; return; }
+  openRestore(rb, meta, meta.name + ' · from Google Drive');
+}
 
 /* ======================================================================
    Google Drive sync
@@ -861,13 +968,28 @@ async function gfetch(url, opts = {}) {
 const Drive = {
   async find() {
     const q = encodeURIComponent(`name='${DRIVE_FILE}' and trashed=false`);
-    const j = await (await gfetch(`${DRIVE}/files?spaces=appDataFolder&q=${q}&fields=files(id,version)&orderBy=modifiedTime desc&pageSize=10`)).json();
+    const j = await (await gfetch(`${DRIVE}/files?spaces=appDataFolder&q=${q}&fields=files(id,version,appProperties)&orderBy=modifiedTime desc&pageSize=10`)).json();
     return j.files && j.files[0] || null;
+  },
+  // Every vault file in this Google account, with the vault id taken from the file name.
+  async list() {
+    const q = encodeURIComponent('trashed=false');
+    const j = await (await gfetch(`${DRIVE}/files?spaces=appDataFolder&q=${q}&fields=files(id,name,version,appProperties)&orderBy=modifiedTime desc&pageSize=100`)).json();
+    const seen = new Set(), out = [];
+    for (const f of j.files || []) {
+      const m = /^vault(?:-([a-z0-9]+))?\.json$/.exec(f.name); if (!m) continue;
+      const vid = m[1] || 'main'; if (seen.has(vid)) continue; seen.add(vid);
+      out.push({ id: f.id, version: f.version, vid, name: (f.appProperties && f.appProperties.name) || (vid === 'main' ? 'My vault' : 'Vault') });
+    }
+    return out;
+  },
+  async rename(id, name) {
+    await gfetch(`${DRIVE}/files/${id}?fields=id`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ appProperties: { name } }) });
   },
   async download(id) { return (await gfetch(`${DRIVE}/files/${id}?alt=media`)).json(); },
   async create(blob) {
     const b = 'vault' + crypto.randomUUID();
-    const body = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: DRIVE_FILE, parents: ['appDataFolder'] })}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(blob)}\r\n--${b}--`;
+    const body = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: DRIVE_FILE, parents: ['appDataFolder'], appProperties: { name: vaultName() } })}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(blob)}\r\n--${b}--`;
     return (await gfetch(`${UPLOAD}/files?uploadType=multipart&fields=id,version`, { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body })).json();
   },
   async update(id, blob) {
@@ -901,7 +1023,8 @@ async function syncNow() {
     if (!meta) {
       const seq = syncState().seq;
       const m = await Drive.create(await sealBlob(S.key, S.salt, S.iter, S.data));
-      updState({ version: m.version, syncedSeq: seq, last: Date.now(), keepLocalKey: false });
+      if (S !== cur) return;
+      updState({ version: m.version, syncedSeq: seq, last: Date.now(), keepLocalKey: false, driveName: vaultName() });
       return setSync('ok');
     }
     let remoteSig = null;
@@ -922,8 +1045,15 @@ async function syncNow() {
     if (mustUpload) {
       const seq = st2.seq;
       const m = await Drive.update(meta.id, await sealBlob(S.key, S.salt, S.iter, S.data));
+      if (S !== cur) return;
       updState({ version: m.version, syncedSeq: seq, last: Date.now(), keepLocalKey: false });
     } else updState({ version: meta.version, last: Date.now() });
+    // Vault name: a rename on this device goes up to Drive, a rename on another device comes down.
+    const remoteName = meta.appProperties && meta.appProperties.name, dn = syncState().driveName;
+    if (remoteName && remoteName !== vaultName() && dn === vaultName()) {
+      listVault(VID, remoteName); updState({ driveName: remoteName });
+      $('#brandName').textContent = remoteName; $('#search').placeholder = 'Search ' + remoteName + '…';
+    } else if (dn !== vaultName()) { await Drive.rename(meta.id, vaultName()); if (S === cur) updState({ driveName: vaultName() }); }
     setSync('ok');
   } catch (e) {
     console.warn('sync', e);
@@ -1015,7 +1145,10 @@ else {
     document.head.append(el('script', { src: 'https://accounts.google.com/gsi/client', async: '' }));
     $('#driveRestoreBtn').hidden = false;
   }
-  show(localStorage.getItem(STORE) ? 'unlock' : 'setup');
+  const cur = localStorage.getItem(CURRENT_KEY);
+  if (cur && vaultList().some(v => v.id === cur)) useVault(cur);
+  if (hasData('main') && !localStorage.getItem(VAULTS_KEY)) saveVaultList(vaultList());
+  showUnlock();
 }
 </script>
 </body>
