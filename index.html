@@ -77,8 +77,13 @@
   nav button.on{background:color-mix(in srgb,var(--accent) 15%,transparent);color:var(--accent);font-weight:600}
   nav button .n{color:var(--muted);font-size:13px}
   nav button.alert .n{color:var(--danger);font-weight:600}
-  main{padding:16px;max-width:900px}
-  .row{display:flex;align-items:center;gap:12px;padding:10px 12px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);margin-bottom:8px;cursor:pointer}
+  main{padding:16px}
+  /* Login cards: 3 columns on wide screens, 2 on medium, 1 on phones */
+  #list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;align-content:start}
+  #list .empty{grid-column:1/-1}
+  .row{display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);cursor:pointer}
+  .row .acts{width:100%}
+  .row .acts .btn{flex:1;justify-content:center}
   .row:hover{border-color:var(--muted)}
   .avatar{flex:none;width:36px;height:36px;border-radius:9px;display:grid;place-items:center;font-weight:700;color:#fff;overflow:hidden}
   .avatar.img{background:#fff!important;border:1px solid var(--line)}
@@ -119,7 +124,12 @@
   .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#222;color:#fff;padding:9px 16px;border-radius:8px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:50;max-width:calc(100% - 24px);text-align:center}
   .toast.show{opacity:1}
 
+  @media (max-width:1250px){ #list{grid-template-columns:repeat(2,minmax(0,1fr))} }
   @media (max-width:720px){
+    #list{grid-template-columns:1fr;gap:8px}
+    .row{flex-wrap:nowrap}
+    .row .acts{width:auto}
+    .row .acts .btn{flex:none}
     .layout{grid-template-columns:1fr}
     nav{border-right:0;border-bottom:1px solid var(--line);display:flex;gap:6px;overflow-x:auto;padding:8px 12px}
     nav .group{display:none}
