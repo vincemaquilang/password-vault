@@ -5,9 +5,18 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <!-- The page may only talk to Google sign-in and Google Drive (for sync) and load
      website logos from Google's favicon service. Everything sent to Drive is encrypted first. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://accounts.google.com/gsi/client; style-src 'unsafe-inline' https://accounts.google.com/gsi/style; img-src data: https://www.google.com https://*.gstatic.com; connect-src https://www.googleapis.com https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://accounts.google.com/gsi/client; style-src 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self' data: https://www.google.com https://*.gstatic.com; manifest-src 'self'; connect-src https://www.googleapis.com https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Vault</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1e3a8a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Vault">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <style>
   :root{
     --bg:#f5f6f8; --panel:#fff; --text:#1b1f24; --muted:#5f6b7a; --line:#e2e6ec;
@@ -20,7 +29,7 @@
   }
   *{box-sizing:border-box}
   html,body{margin:0;height:100%}
-  body{font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text)}
+  body{padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text)}
   [hidden]{display:none!important}
   button,input,select,textarea{font:inherit;color:inherit}
   input,select,textarea{width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
@@ -41,7 +50,7 @@
   .center{min-height:100%;display:grid;place-items:center;padding:24px}
   .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:28px;width:100%;max-width:400px}
   .card h1{margin:0 0 4px;font-size:22px}
-  .logo{width:44px;height:44px;border-radius:12px;background:var(--accent);color:#fff;display:grid;place-items:center;font-size:22px;margin-bottom:14px}
+  .logo{width:52px;height:52px;margin-bottom:14px;display:block}
   .note{background:color-mix(in srgb,var(--warn) 12%,transparent);border-radius:8px;padding:10px 12px;font-size:13px;margin-top:14px}
   .alt{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:14px}
 
@@ -53,7 +62,7 @@
   /* App */
   .top{position:sticky;top:0;z-index:5;display:flex;gap:8px;align-items:center;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
   .brand{font-weight:700;display:flex;align-items:center;gap:8px;margin-right:6px}
-  .brand .logo{width:28px;height:28px;font-size:15px;border-radius:8px;margin:0}
+  .brand .logo{width:30px;height:30px;margin:0}
   .top input[type=search]{max-width:420px;flex:1}
   .spacer{flex:1}
   #syncBtn{font-size:13px}
@@ -132,7 +141,7 @@
 <!-- First run -->
 <section id="setup" class="center" hidden>
   <form class="card" id="setupForm" autocomplete="off">
-    <div class="logo">&#128274;</div>
+    <img class="logo" src="icon.svg" alt="">
     <h1>Create your vault</h1>
     <div class="muted small">Choose one master password. It encrypts everything stored here.</div>
     <label for="setupPw">Master password</label>
@@ -155,7 +164,7 @@
 <!-- Locked -->
 <section id="unlock" class="center" hidden>
   <form class="card" id="unlockForm" autocomplete="off">
-    <div class="logo">&#128274;</div>
+    <img class="logo" src="icon.svg" alt="">
     <h1>Vault locked</h1>
     <div class="muted small">Enter your master password to unlock.</div>
     <label for="unlockPw">Master password</label>
@@ -168,7 +177,7 @@
 <!-- Unlocked -->
 <section id="app" hidden>
   <div class="top">
-    <div class="brand"><div class="logo">&#128274;</div><span>Vault</span></div>
+    <div class="brand"><img class="logo" src="icon.svg" alt=""><span>Vault</span></div>
     <input type="search" id="search" placeholder="Search…" autocomplete="off">
     <div class="spacer"></div>
     <button class="btn sm" id="syncBtn" hidden></button>
