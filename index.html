@@ -619,8 +619,6 @@ $('#setupForm').addEventListener('submit', async e => {
     await writeLocal();
     const others = vaultList();
     listVault(VID, $('#setupName').value.trim() || (others.length ? 'Vault ' + (others.length + 1) : 'My vault'));
-    // A new vault syncs to the same Google account when another vault on this device already does.
-    if (others.some(v => { try { return JSON.parse(localStorage.getItem(keysFor(v.id).sync)).on; } catch { return false; } })) updState({ on: true });
     $('#setupForm').reset(); setupMeter(); enterApp();
   } finally { $('#setupBtn').disabled = false; $('#setupBtn').textContent = 'Create vault'; }
 });
@@ -631,7 +629,7 @@ $('#unlockForm').addEventListener('submit', async e => {
   if (!validBlob(blob)) { err.textContent = 'Stored vault is damaged. Restore from a backup.'; return; }
   // Ask Google for a sync token now, while the click still counts as a user action (popup rules).
   const wantSync = syncState().on && !!GOOGLE_CLIENT_ID;
-  const tokP = wantSync && !tokenValid() && gisReady() ? requestToken().catch(() => null) : Promise.resolve();
+  const tokP = wantSync && !tokenValid() && gisReady() ? requestToken(syncState().account).catch(() => null) : Promise.resolve();
   btn.disabled = true; btn.textContent = 'Unlocking…'; err.textContent = '';
   try {
     try { S = await openBlob(pw, blob); }
@@ -873,7 +871,7 @@ $('#sWipe').addEventListener('click', () => {
 });
 
 /* ---------- restore (backup file or Google Drive) ---------- */
-let pendingImport = null, pendingDrive = null;
+let pendingImport = null, pendingDrive = null, pickedAccount = null;
 document.addEventListener('click', e => { if (e.target.closest('[data-action="import"]')) { $('#impInput').value = ''; $('#impInput').click(); } });
 $('#impInput').addEventListener('change', async e => {
   const f = e.target.files[0]; if (!f) return;
@@ -896,16 +894,17 @@ $('#impForm').addEventListener('submit', async e => {
     if (pendingDrive) useVault(pendingDrive.vid);
     S = opened; await writeLocal();
     listVault(VID, pendingDrive ? pendingDrive.name : (vaultList().some(v => v.id === VID) ? vaultName() : $('#setupName').value.trim() || 'Restored vault'));
-    if (pendingDrive) { const st = syncState(); updState({ on: true, version: pendingDrive.version, syncedSeq: st.seq, last: Date.now(), keepLocalKey: false, driveName: pendingDrive.name }); }
+    if (pendingDrive) { const st = syncState(); updState({ on: true, account: pickedAccount, version: pendingDrive.version, syncedSeq: st.seq, last: Date.now(), keepLocalKey: false, driveName: pendingDrive.name }); }
     else if (syncState().on) markDirty();
     pendingImport = pendingDrive = null; $('#impDlg').close(); enterApp(); toast('Vault restored');
   } finally { btn.disabled = false; }
 });
 $('#driveRestoreBtn').addEventListener('click', () => {
   const err = $('#setupErr'); err.textContent = '';
-  requestToken().then(async () => {
+  requestToken(null, true).then(async email => {
+    pickedAccount = email;
     const all = await Drive.list();
-    if (!all.length) { err.textContent = 'There is no vault in this Google account’s Drive yet. Create one here, or connect Google Drive on the device that has your vault first.'; return; }
+    if (!all.length) { err.textContent = 'There is no vault in the Drive of ' + email + ' yet. Create one here, or connect Google Drive on the device that has your vault first.'; return; }
     const todo = all.filter(m => !hasData(m.vid));
     if (!todo.length) { err.textContent = 'Every vault in this Google Drive is already on this device.'; return; }
     if (todo.length === 1) return restoreFromDrive(todo[0]);
@@ -935,33 +934,50 @@ function updState(p) { localStorage.setItem(SYNC_KEY, JSON.stringify(Object.assi
 function markDirty() { updState({ seq: syncState().seq + 1 }); }
 
 /* --- Google sign-in (token only lives in memory) --- */
-let tok = null, tokenClient = null, tokWaiters = [];
+// Each vault can sync with a different Google account (syncState().account), so tokens are kept per account.
+const toks = {};               // email -> { access, exp, email }
+let lastTok = null, tokenClient = null, tokWaiters = [];
 const gisReady = () => !!(window.google && google.accounts && google.accounts.oauth2);
-const tokenValid = () => !!tok && Date.now() < tok.exp;
-function settleToken(err) { const w = tokWaiters.splice(0); w.forEach(x => err ? x.rej(err) : x.res()); }
-function requestToken() {
+function curTok() { const a = syncState().account; return a ? toks[a] : (lastTok && toks[lastTok]); }
+const tokenValid = () => { const t = curTok(); return !!t && Date.now() < t.exp; };
+function settleToken(err, val) { const w = tokWaiters.splice(0); w.forEach(x => err ? x.rej(err) : x.res(val)); }
+// account: the Google account this vault uses (asks for exactly that one).
+// choose: show Google's account chooser (connecting a vault, or restoring one from Drive).
+function requestToken(account = syncState().account, choose = false) {
   return new Promise((res, rej) => {
     if (!GOOGLE_CLIENT_ID) return rej(new Error('not configured'));
     if (!gisReady()) return rej(new Error('Google sign-in has not loaded yet. Try again in a moment.'));
     if (!tokenClient) tokenClient = google.accounts.oauth2.initTokenClient({
       client_id: GOOGLE_CLIENT_ID, scope: DRIVE_SCOPE,
-      callback: r => {
+      callback: async r => {
         if (r.error || !google.accounts.oauth2.hasGrantedAllScopes(r, DRIVE_SCOPE)) return settleToken(new Error('cancelled'));
-        tok = { access: r.access_token, exp: Date.now() + (Number(r.expires_in) - 60) * 1000 };
-        settleToken();
+        const t = { access: r.access_token, exp: Date.now() + (Number(r.expires_in) - 60) * 1000 };
+        try {
+          const a = await fetch(`${DRIVE}/about?fields=user(emailAddress)`, { headers: { Authorization: 'Bearer ' + t.access } });
+          t.email = ((await a.json()).user || {}).emailAddress;
+        } catch {}
+        if (!t.email) return settleToken(new Error('Could not reach Google Drive. Check your internet connection.'));
+        if (tokenClient.want && t.email !== tokenClient.want) return settleToken(new Error('This vault syncs with ' + tokenClient.want + '. Choose that Google account.'));
+        toks[t.email] = t; lastTok = t.email;
+        settleToken(null, t.email);
       },
       error_callback: () => settleToken(new Error('cancelled')),
     });
     tokWaiters.push({ res, rej });
-    tokenClient.requestAccessToken({ prompt: '' });
+    tokenClient.want = choose ? null : account || null;
+    const o = { prompt: choose ? 'select_account' : '' };
+    if (!choose && account) o.hint = account;
+    tokenClient.requestAccessToken(o);
   });
 }
 
 /* --- Drive REST calls --- */
 const DRIVE = 'https://www.googleapis.com/drive/v3', UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
 async function gfetch(url, opts = {}) {
-  const r = await fetch(url, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + tok.access } });
-  if (r.status === 401) { tok = null; const e = new Error('auth'); e.auth = true; throw e; }
+  const t = curTok();
+  if (!t) { const e = new Error('auth'); e.auth = true; throw e; }
+  const r = await fetch(url, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + t.access } });
+  if (r.status === 401) { delete toks[t.email]; const e = new Error('auth'); e.auth = true; throw e; }
   if (!r.ok) throw new Error('Drive error ' + r.status);
   return r;
 }
@@ -1017,12 +1033,15 @@ async function syncNow() {
   if (syncing) { syncAgain = true; return; }
   syncing = true; setSync('busy');
   const cur = S;
+  if (!st.account) updState({ account: curTok().email });
   try {
     const meta = await Drive.find();
     if (S !== cur) return;
     if (!meta) {
       const seq = syncState().seq;
-      const m = await Drive.create(await sealBlob(S.key, S.salt, S.iter, S.data));
+      const blob = await sealBlob(S.key, S.salt, S.iter, S.data);
+      if (S !== cur) return;
+      const m = await Drive.create(blob);
       if (S !== cur) return;
       updState({ version: m.version, syncedSeq: seq, last: Date.now(), keepLocalKey: false, driveName: vaultName() });
       return setSync('ok');
@@ -1044,7 +1063,9 @@ async function syncNow() {
     const mustUpload = st2.seq > st2.syncedSeq || (remoteSig !== null && remoteSig !== sig(S.data.entries));
     if (mustUpload) {
       const seq = st2.seq;
-      const m = await Drive.update(meta.id, await sealBlob(S.key, S.salt, S.iter, S.data));
+      const blob = await sealBlob(S.key, S.salt, S.iter, S.data);
+      if (S !== cur) return;
+      const m = await Drive.update(meta.id, blob);
       if (S !== cur) return;
       updState({ version: m.version, syncedSeq: seq, last: Date.now(), keepLocalKey: false });
     } else updState({ version: meta.version, last: Date.now() });
@@ -1094,16 +1115,15 @@ $('#mergeCancel').addEventListener('click', () => {
 
 /* --- connect / disconnect / status --- */
 function connectDrive() {
-  requestToken().then(async () => {
-    updState({ on: true, version: null }); markDirty(); renderSyncSettings();
+  requestToken(null, true).then(async email => {
+    updState({ on: true, version: null, account: email, driveName: null }); markDirty(); renderSyncSettings();
     await syncNow(); renderSyncSettings();
   }).catch(e => toast(e.message === 'cancelled' ? 'Google sign-in was cancelled' : e.message));
 }
 function disconnectDrive() {
   if (!confirm('Stop syncing this device with Google Drive? The vault stays on this device and in Google Drive.')) return;
-  updState({ on: false, version: null, keepLocalKey: false }); needPw = null;
-  if (tok && gisReady()) google.accounts.oauth2.revoke(tok.access, () => {});
-  tok = null; setSync(''); renderSyncSettings(); toast('Google Drive sync turned off on this device');
+  updState({ on: false, version: null, keepLocalKey: false, account: null }); needPw = null;
+  setSync(''); renderSyncSettings(); toast('Google Drive sync turned off on this device');
 }
 let syncKind = '';
 function setSync(kind) {
@@ -1117,18 +1137,18 @@ function setSync(kind) {
 }
 $('#syncBtn').addEventListener('click', () => {
   if (syncKind === 'needpw' && needPw) return openMergeDlg();
-  if (!tokenValid()) return requestToken().then(syncNow, e => toast(e.message === 'cancelled' ? 'Google sign-in was cancelled' : e.message));
+  if (!tokenValid()) return requestToken(syncState().account).then(syncNow, e => toast(e.message === 'cancelled' ? 'Google sign-in was cancelled' : e.message));
   syncNow();
 });
 function renderSyncSettings() {
   const box = $('#syncSection'), st = syncState(); box.replaceChildren();
   if (!GOOGLE_CLIENT_ID) { box.append(el('div', { class: 'muted small', text: 'Not set up yet: the app needs a Google client ID before it can sync.' })); return; }
   if (!st.on) {
-    box.append(el('div', { class: 'muted small', style: 'margin-bottom:10px', text: 'Keep this vault the same on your phone and PC. Only the encrypted vault is stored, in a hidden app folder in your Google Drive.' }),
+    box.append(el('div', { class: 'muted small', style: 'margin-bottom:10px', text: 'Keep this vault the same on your phone and PC. Only the encrypted vault is stored, in a hidden app folder in Google Drive. You choose the Google account: each vault can use a different one.' }),
       el('button', { type: 'button', class: 'btn primary', text: 'Connect Google Drive', onclick: connectDrive }));
     return;
   }
-  box.append(el('div', { class: 'small', text: st.last ? 'Connected · last synced ' + new Date(st.last).toLocaleString() : 'Connected · not synced yet' }),
+  box.append(el('div', { class: 'small', text: (st.account ? 'Connected to ' + st.account : 'Connected') + (st.last ? ' · last synced ' + new Date(st.last).toLocaleString() : ' · not synced yet') }),
     el('div', { style: 'margin-top:10px;display:flex;gap:8px;flex-wrap:wrap' },
       el('button', { type: 'button', class: 'btn', text: 'Sync now', onclick: () => $('#syncBtn').click() }),
       el('button', { type: 'button', class: 'btn', text: 'Disconnect this device', onclick: disconnectDrive })));
