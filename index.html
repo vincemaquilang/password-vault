@@ -81,6 +81,9 @@
   /* Login cards: 3 columns on wide screens, 2 on medium, 1 on phones */
   #list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;align-content:start}
   #list .empty{grid-column:1/-1}
+  .cat-head{grid-column:1/-1;margin:14px 2px 0;font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);display:flex;align-items:center;gap:8px}
+  .cat-head:first-child{margin-top:0}
+  .cat-head .n{font-weight:500;background:var(--line);border-radius:20px;padding:1px 8px;font-size:11px;letter-spacing:0}
   .row{display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);cursor:pointer}
   .row .acts{width:100%}
   .row .acts .btn{flex:1;justify-content:center}
@@ -746,14 +749,24 @@ function render() {
       E.length ? null : el('div', { style: 'margin-top:12px' }, el('button', { class: 'btn primary', text: '+ Add your first login', onclick: openPicker }))));
     return;
   }
+  // Group by category (in the sidebar's order) unless one category is already picked.
+  const grouped = !CATS.includes(filter);
+  const catIdx = c => { const i = CATS.indexOf(c); return i < 0 ? CATS.length : i; };
+  if (grouped) items.sort((a, b) => catIdx(a.category) - catIdx(b.category));   // stable: keeps A-Z inside each group
+  let lastCat = null;
   for (const e of items) {
+    if (grouped && e.category !== lastCat) {
+      lastCat = e.category;
+      const n = items.filter(x => x.category === lastCat).length;
+      list.append(el('h3', { class: 'cat-head' }, lastCat || 'Other', el('span', { class: 'n', text: String(n) })));
+    }
     const stop = fn => ev => { ev.stopPropagation(); fn(); };
     const url = safeUrl(e.url);
     list.append(el('div', { class: 'row', onclick: () => openEntry(e) },
       avatar(e.title, iconDomain(e.title, e.url)),
       el('div', { class: 'meta' },
         el('div', { class: 't' }, e.title,
-          el('span', { class: 'tag', text: e.category }),
+          grouped ? null : el('span', { class: 'tag', text: e.category }),
           isWeak(e) ? el('span', { class: 'tag bad', text: 'weak' }) : null,
           isReused(e) ? el('span', { class: 'tag bad', text: 'reused' }) : null),
         el('div', { class: 'u', text: e.username || '—' })),
