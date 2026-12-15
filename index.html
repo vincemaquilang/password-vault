@@ -1280,7 +1280,13 @@ function renderShare() {
     box.append(el('div', { class: 'muted small', style: 'margin-bottom:8px', text: 'Let someone open this vault with their own Google account. They also need this vault’s master password, so tell them separately. They can see and edit every login here.' }),
       el('div', { style: 'display:flex;gap:8px' }, inp, btn), msg);
   }
-  if (!st.fileId || !tokenValid()) return;
+  if (!st.fileId) return;
+  // Google sometimes keeps a newly shared file out of "Shared with me" (e.g. in Spam) until the link is opened once.
+  const link = 'https://drive.google.com/file/d/' + st.fileId + '/view';
+  box.append(el('div', { style: 'margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap' },
+    el('button', { type: 'button', class: 'btn sm', text: 'Copy link to the vault file', onclick: () => navigator.clipboard.writeText(link).then(() => toast('Link copied'), () => prompt('Copy this link:', link)) }),
+    el('span', { class: 'muted small', text: 'If they can’t find the vault, send them this link. Opening it once adds it to their "Shared with me".' })));
+  if (!tokenValid()) return;
   const list = el('div', { class: 'small', style: 'margin-top:8px', text: 'Loading who has access…' });
   box.append(list);
   Drive.people(st.fileId).then(ps => {
