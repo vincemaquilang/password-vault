@@ -959,8 +959,11 @@ function loadPicker() {
 }
 function pickSharedFile(access) {
   return new Promise(res => {
-    const view = new google.picker.DocsView(google.picker.ViewId.DOCS).setOwnedByMe(false).setMimeTypes('application/json').setMode(google.picker.DocsViewMode.LIST);
-    new google.picker.PickerBuilder().addView(view).setOAuthToken(access).setDeveloperKey(PICKER_API_KEY).setAppId(GOOGLE_APP_ID)
+    // Two tabs: everything shared with this account, and a Drive-wide search for "Vault" (no file-type filter:
+    // Drive does not always label the vault file as JSON).
+    const shared = new google.picker.DocsView(google.picker.ViewId.DOCS).setOwnedByMe(false).setMode(google.picker.DocsViewMode.LIST);
+    const search = new google.picker.DocsView(google.picker.ViewId.DOCS).setQuery('Vault').setMode(google.picker.DocsViewMode.LIST);
+    new google.picker.PickerBuilder().addView(shared).addView(search).enableFeature(google.picker.Feature.SUPPORT_DRIVES).setOAuthToken(access).setDeveloperKey(PICKER_API_KEY).setAppId(GOOGLE_APP_ID)
       .setTitle('Choose the vault that was shared with you')
       .setCallback(d => { if (d.action === google.picker.Action.PICKED) res(d.docs[0]); else if (d.action === google.picker.Action.CANCEL) res(null); })
       .build().setVisible(true);
