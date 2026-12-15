@@ -63,6 +63,15 @@ How sync behaves:
 - Google sign-in lasts about an hour. After that the button shows **Sync paused · tap**: tap it to continue.
 - If the master password was changed on another device, the app asks for it once and then uses it everywhere.
 
+### Share a vault with someone else's Google account
+1. Unlock the vault and connect Google Drive sync.
+2. Go to **Settings → Share this vault**, type their Gmail and tap **Share**. Google emails them an invite.
+3. Tell them the vault's **master password** separately. The email doesn't include it.
+4. On their phone or PC they tap **Open a vault shared with me**, sign in with **their own** Google account, pick the vault and enter the master password.
+5. Edits sync to everyone. To stop sharing, tap **Remove** next to their name. Their syncing stops at once, but their device keeps the copy it already has. Change the master password to lock them out of that copy too.
+
+Their Gmail must also be a test user in Google Cloud (see Part 2, step 2).
+
 ### Backups
 **Settings → Download backup** saves an encrypted file of the vault you have open. To bring it back, use **Restore backup…**, or **Restore from a backup file** on a new device. You need that vault's master password to open the file.
 
@@ -86,7 +95,10 @@ The repository holds only the app's code. Your logins are never stored in it.
    - **App name:** Vault. **Support email:** your Gmail.
    - **Audience:** **External**.
    - **Contact email:** your Gmail. Accept the user data policy and click **Create**.
-4. **Data access → Add or remove scopes.** Add `https://www.googleapis.com/auth/drive.appdata`, then **Save**. This lets the app see only its own hidden folder, never your other Drive files.
+4. **Data access → Add or remove scopes.** Add `https://www.googleapis.com/auth/drive.appdata` and `https://www.googleapis.com/auth/drive.file`, then **Save**.
+   - `drive.appdata` lets the app use its own hidden folder.
+   - `drive.file` lets it use only files it created or that someone picked in Google's file picker. It's needed for sharing.
+   - Neither lets the app see your other Drive files.
 5. **Audience → Test users → + Add users.** Add **every Gmail address that will use sync**, for example yours and your partner's.
    - While the app is in *Testing* mode, only these accounts can sign in. Anyone else sees "access blocked".
    - You can add up to 100 test users.
@@ -96,7 +108,21 @@ The repository holds only the app's code. Your logins are never stored in it.
    - Leave **Authorized redirect URIs** empty.
    - Click **Create** and copy the **Client ID**. It ends in `.apps.googleusercontent.com`.
 
-### 3. Put the Client ID in the app
+### 3. For sharing: Google Picker
+1. **APIs & Services → Library**: enable **Google Picker API**.
+2. **APIs & Services → Credentials → Create credentials → API key**:
+   - Under **API restrictions**, allow only **Google Picker API**.
+   - Under **Application restrictions**, choose **Websites** and add `https://<your-username>.github.io/<repo-name>/*`.
+3. Put the key and your **project number** in `index.html`. The project number is the first part of the Client ID.
+
+   ```js
+   const PICKER_API_KEY = 'AIza...';
+   const GOOGLE_APP_ID = '123456789012';
+   ```
+
+This key only works from your site and only for the Picker, so it's safe in a public repo.
+
+### 4. Put the Client ID in the app
 In `index.html`, find this line and paste your Client ID:
 
 ```js

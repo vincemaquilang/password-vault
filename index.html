@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <!-- The page may only talk to Google sign-in and Google Drive (for sync) and load
      website logos from Google's favicon service. Everything sent to Drive is encrypted first. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://accounts.google.com/gsi/client; style-src 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self' data: https://www.google.com https://*.gstatic.com; manifest-src 'self'; connect-src https://www.googleapis.com https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://accounts.google.com/gsi/client https://apis.google.com; style-src 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self' data: https://www.google.com https://*.gstatic.com; manifest-src 'self'; connect-src https://www.googleapis.com https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/ https://docs.google.com https://drive.google.com; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Vault</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -68,7 +68,7 @@
   .spacer{flex:1}
   #syncBtn{font-size:13px}
   #syncBtn[data-kind=ok]{color:var(--ok)}
-  #syncBtn[data-kind=err],#syncBtn[data-kind=paused],#syncBtn[data-kind=needpw]{color:var(--danger);border-color:var(--danger)}
+  #syncBtn[data-kind=err],#syncBtn[data-kind=paused],#syncBtn[data-kind=needpw],#syncBtn[data-kind=noaccess]{color:var(--danger);border-color:var(--danger)}
   .layout{display:grid;grid-template-columns:210px 1fr;gap:0;min-height:calc(100% - 57px)}
   nav{padding:14px 10px;border-right:1px solid var(--line)}
   nav .group{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:14px 8px 6px}
@@ -172,6 +172,7 @@
     <div class="muted small" style="text-align:center;margin-top:16px">Already have a vault on another device?</div>
     <div class="alt">
       <button type="button" class="btn sm" id="driveRestoreBtn" hidden>Get it from Google Drive</button>
+      <button type="button" class="btn sm" id="sharedOpenBtn" hidden>Open a vault shared with me</button>
       <button type="button" class="btn sm" data-action="import">Restore from a backup file</button>
     </div>
     <div class="alt" id="setupBack" hidden><button type="button" class="btn sm" id="setupCancel">← Back to my vaults</button></div>
@@ -296,6 +297,9 @@
     <b>Google Drive sync</b>
     <div id="syncSection" style="margin-top:6px"></div>
     <hr>
+    <b>Share this vault</b>
+    <div id="shareSection" style="margin-top:6px"></div>
+    <hr>
     <label for="sLock" style="margin-top:0">Lock automatically after</label>
     <select id="sLock">
       <option value="1">1 minute of inactivity</option>
@@ -380,7 +384,13 @@
 /* ---------- configuration ---------- */
 // OAuth client ID from Google Cloud (not a secret). Empty = Google Drive sync is hidden.
 const GOOGLE_CLIENT_ID = '378127012250-v28kule7uigh8u7upetctmrc88npm776.apps.googleusercontent.com';
-const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+// drive.appdata: the app's hidden folder. drive.file: only files this app created or that you picked
+// in Google's file picker (used for vaults shared with another Google account).
+const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.appdata', 'https://www.googleapis.com/auth/drive.file'];
+const DRIVE_SCOPE = DRIVE_SCOPES.join(' ');
+// Google Picker (to open a vault someone shared with you). The API key only works on this site.
+const PICKER_API_KEY = 'AIzaSyCDJcrm6zV-GYPa_xlgnB6UEAUSXPCV6VQ';
+const GOOGLE_APP_ID = '378127012250';     // Google Cloud project number
 
 /* ---------- vaults ----------
    Each vault has its own master password, its own storage keys on this device and its
@@ -917,7 +927,7 @@ $('#impForm').addEventListener('submit', async e => {
     if (pendingDrive) useVault(pendingDrive.vid);
     S = opened; await writeLocal();
     listVault(VID, pendingDrive ? pendingDrive.name : (vaultList().some(v => v.id === VID) ? vaultName() : $('#setupName').value.trim() || 'Restored vault'));
-    if (pendingDrive) { const st = syncState(); updState({ on: true, account: pickedAccount, version: pendingDrive.version, syncedSeq: st.seq, last: Date.now(), keepLocalKey: false, driveName: pendingDrive.name }); }
+    if (pendingDrive) { const st = syncState(); updState({ on: true, account: pickedAccount, version: pendingDrive.version, syncedSeq: st.seq, last: Date.now(), keepLocalKey: false, driveName: pendingDrive.name, fileId: pendingDrive.fileId || null, owner: false }); }
     else if (syncState().on) markDirty();
     pendingImport = pendingDrive = null; $('#impDlg').close(); enterApp(); toast('Vault restored');
   } finally { btn.disabled = false; }
@@ -935,6 +945,40 @@ $('#driveRestoreBtn').addEventListener('click', () => {
       onclick: () => { $('#drivePickDlg').close(); restoreFromDrive(m).catch(() => err.textContent = 'Could not reach Google Drive. Check your internet connection.'); } })));
     $('#drivePickDlg').showModal();
   }).catch(e => { err.textContent = e.message === 'cancelled' ? 'Google sign-in was cancelled.' : 'Could not reach Google Drive. Check your internet connection.'; });
+});
+
+let pickerP = null;
+function loadPicker() {
+  if (window.google && google.picker) return Promise.resolve();
+  return pickerP = pickerP || new Promise((res, rej) => {
+    const sc = el('script', { src: 'https://apis.google.com/js/api.js' });
+    sc.onload = () => gapi.load('picker', { callback: res, onerror: rej });
+    sc.onerror = () => { pickerP = null; rej(new Error('Could not load Google’s file picker. Check your internet connection.')); };
+    document.head.append(sc);
+  });
+}
+function pickSharedFile(access) {
+  return new Promise(res => {
+    const view = new google.picker.DocsView(google.picker.ViewId.DOCS).setOwnedByMe(false).setMimeTypes('application/json').setMode(google.picker.DocsViewMode.LIST);
+    new google.picker.PickerBuilder().addView(view).setOAuthToken(access).setDeveloperKey(PICKER_API_KEY).setAppId(GOOGLE_APP_ID)
+      .setTitle('Choose the vault that was shared with you')
+      .setCallback(d => { if (d.action === google.picker.Action.PICKED) res(d.docs[0]); else if (d.action === google.picker.Action.CANCEL) res(null); })
+      .build().setVisible(true);
+  });
+}
+$('#sharedOpenBtn').addEventListener('click', () => {
+  const err = $('#setupErr'); err.textContent = '';
+  requestToken(null, true).then(async email => {
+    pickedAccount = email;
+    await loadPicker();
+    const doc = await pickSharedFile(toks[email].access);
+    if (!doc) return;
+    for (const v of vaultList()) { try { if (JSON.parse(localStorage.getItem(keysFor(v.id).sync)).fileId === doc.id) { err.textContent = 'That vault is already on this device (' + v.name + ').'; return; } } catch {} }
+    const meta = await Drive.meta(doc.id), rb = await Drive.download(doc.id);
+    if (!validBlob(rb)) { err.textContent = 'That file is not a vault.'; return; }
+    const name = (meta.appProperties && meta.appProperties.name) || 'Shared vault';
+    openRestore(rb, { id: doc.id, version: meta.version, vid: VID, name, fileId: doc.id }, name + ' · shared with ' + email);
+  }).catch(e => { err.textContent = e.message === 'cancelled' ? 'Google sign-in was cancelled.' : e.status ? 'Google Drive would not open that file (error ' + e.status + ').' : e.message; });
 });
 
 async function restoreFromDrive(meta) {
@@ -973,7 +1017,7 @@ function requestToken(account = syncState().account, choose = false) {
     if (!tokenClient) tokenClient = google.accounts.oauth2.initTokenClient({
       client_id: GOOGLE_CLIENT_ID, scope: DRIVE_SCOPE,
       callback: async r => {
-        if (r.error || !google.accounts.oauth2.hasGrantedAllScopes(r, DRIVE_SCOPE)) return settleToken(new Error('cancelled'));
+        if (r.error || !google.accounts.oauth2.hasGrantedAllScopes(r, ...DRIVE_SCOPES)) return settleToken(new Error('cancelled'));
         const t = { access: r.access_token, exp: Date.now() + (Number(r.expires_in) - 60) * 1000 };
         try {
           const a = await fetch(`${DRIVE}/about?fields=user(emailAddress)`, { headers: { Authorization: 'Bearer ' + t.access } });
@@ -1001,15 +1045,47 @@ async function gfetch(url, opts = {}) {
   if (!t) { const e = new Error('auth'); e.auth = true; throw e; }
   const r = await fetch(url, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + t.access } });
   if (r.status === 401) { delete toks[t.email]; const e = new Error('auth'); e.auth = true; throw e; }
-  if (!r.ok) throw new Error('Drive error ' + r.status);
+  if (!r.ok) { const e = new Error('Drive error ' + r.status); e.status = r.status; throw e; }
   return r;
 }
 const Drive = {
+  // The Drive file this vault syncs with: a shared file (syncState().fileId) or the file in the hidden app folder.
   async find() {
+    const st = syncState();
+    if (st.fileId) {
+      let f;
+      try { f = await (await gfetch(`${DRIVE}/files/${st.fileId}?fields=id,version,appProperties,trashed`)).json(); }
+      catch (e) { if (e.status === 404 || e.status === 403) e.noAccess = true; throw e; }
+      if (f.trashed) { const e = new Error('trashed'); e.noAccess = true; throw e; }
+      return f;
+    }
     const q = encodeURIComponent(`name='${DRIVE_FILE}' and trashed=false`);
     const j = await (await gfetch(`${DRIVE}/files?spaces=appDataFolder&q=${q}&fields=files(id,version,appProperties)&orderBy=modifiedTime desc&pageSize=10`)).json();
-    return j.files && j.files[0] || null;
+    const f = j.files && j.files[0] || null;
+    // The vault was moved to a shared file on another of this person's devices: follow it.
+    if (f && f.appProperties && f.appProperties.movedTo) { updState({ fileId: f.appProperties.movedTo, owner: true, version: null }); return this.find(); }
+    return f;
   },
+  // A normal Drive file (in My Drive) that can be shared with other Google accounts.
+  async createShared(blob) {
+    const b = 'vault' + crypto.randomUUID();
+    const meta = { name: vaultName() + ' (Vault, encrypted).json', mimeType: 'application/json', appProperties: { name: vaultName(), vault: '1' } };
+    const body = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(blob)}\r\n--${b}--`;
+    return (await gfetch(`${UPLOAD}/files?uploadType=multipart&fields=id,version`, { method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body })).json();
+  },
+  async markMoved(id, fileId) {
+    await gfetch(`${DRIVE}/files/${id}?fields=id`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ appProperties: { movedTo: fileId } }) });
+  },
+  async share(id, email) {
+    const msg = 'I shared my Vault with you. Open https://vincemaquilang.github.io/password-vault/ , tap "Open a vault shared with me", sign in with this Google account and pick this file. You also need the vault\'s master password.';
+    await gfetch(`${DRIVE}/files/${id}/permissions?sendNotificationEmail=true&emailMessage=${encodeURIComponent(msg)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: 'writer', type: 'user', emailAddress: email }) });
+  },
+  async people(id) {
+    const j = await (await gfetch(`${DRIVE}/files/${id}/permissions?fields=permissions(id,emailAddress,role,displayName)`)).json();
+    return j.permissions || [];
+  },
+  async unshare(id, permId) { await gfetch(`${DRIVE}/files/${id}/permissions/${permId}`, { method: 'DELETE' }); },
+  async meta(id) { return (await gfetch(`${DRIVE}/files/${id}?fields=id,version,appProperties`)).json(); },
   // Every vault file in this Google account, with the vault id taken from the file name.
   async list() {
     const q = encodeURIComponent('trashed=false');
@@ -1060,6 +1136,7 @@ async function syncNow() {
   try {
     const meta = await Drive.find();
     if (S !== cur) return;
+    if (!meta && syncState().fileId) throw Object.assign(new Error('missing'), { noAccess: true });
     if (!meta) {
       const seq = syncState().seq;
       const blob = await sealBlob(S.key, S.salt, S.iter, S.data);
@@ -1101,7 +1178,7 @@ async function syncNow() {
     setSync('ok');
   } catch (e) {
     console.warn('sync', e);
-    setSync(e.auth ? 'paused' : (e instanceof TypeError || navigator.onLine === false) ? 'offline' : 'err');
+    setSync(e.auth ? 'paused' : e.noAccess ? 'noaccess' : (e instanceof TypeError || navigator.onLine === false) ? 'offline' : 'err');
   } finally {
     syncing = false;
     if (syncAgain) { syncAgain = false; syncNow(); }
@@ -1154,7 +1231,7 @@ function setSync(kind) {
   const b = $('#syncBtn'), st = syncState();
   b.hidden = !(st.on && GOOGLE_CLIENT_ID) || !kind;
   b.dataset.kind = kind;
-  b.textContent = { ok: '✓ Synced', busy: 'Syncing…', paused: 'Sync paused · tap', offline: 'Offline', err: 'Sync failed · retry', needpw: 'Sync needs password' }[kind] || '';
+  b.textContent = { ok: '✓ Synced', busy: 'Syncing…', paused: 'Sync paused · tap', offline: 'Offline', err: 'Sync failed · retry', needpw: 'Sync needs password', noaccess: 'No access to shared vault' }[kind] || '';
   b.title = st.last ? 'Last synced ' + new Date(st.last).toLocaleString() : '';
   if ($('#setDlg').open) renderSyncSettings();
 }
@@ -1169,12 +1246,68 @@ function renderSyncSettings() {
   if (!st.on) {
     box.append(el('div', { class: 'muted small', style: 'margin-bottom:10px', text: 'Keep this vault the same on your phone and PC. Only the encrypted vault is stored, in a hidden app folder in Google Drive. You choose the Google account: each vault can use a different one.' }),
       el('button', { type: 'button', class: 'btn primary', text: 'Connect Google Drive', onclick: connectDrive }));
-    return;
+    renderShare(); return;
   }
   box.append(el('div', { class: 'small', text: (st.account ? 'Connected to ' + st.account : 'Connected') + (st.last ? ' · last synced ' + new Date(st.last).toLocaleString() : ' · not synced yet') }),
     el('div', { style: 'margin-top:10px;display:flex;gap:8px;flex-wrap:wrap' },
       el('button', { type: 'button', class: 'btn', text: 'Sync now', onclick: () => $('#syncBtn').click() }),
       el('button', { type: 'button', class: 'btn', text: 'Disconnect this device', onclick: disconnectDrive })));
+  renderShare();
+}
+
+/* --- sharing a vault with another Google account --- */
+function renderShare() {
+  const box = $('#shareSection'), st = syncState(); box.replaceChildren();
+  if (!GOOGLE_CLIENT_ID) return;
+  if (!st.on) { box.append(el('div', { class: 'muted small', text: 'Connect Google Drive first. Sharing works through Google Drive.' })); return; }
+  if (st.fileId && !st.owner) { box.append(el('div', { class: 'muted small', text: 'Someone shared this vault with you. Your changes sync to them too.' })); }
+  else {
+    const inp = el('input', { type: 'email', placeholder: 'Their Gmail address', autocomplete: 'off' });
+    const btn = el('button', { type: 'button', class: 'btn primary', text: 'Share' });
+    const msg = el('div', { class: 'err' });
+    btn.onclick = async () => {
+      const email = inp.value.trim().toLowerCase();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { msg.textContent = 'Enter a valid email address.'; return; }
+      if (!tokenValid()) { msg.textContent = 'Tap the sync button at the top to sign in to Google again, then try again.'; return; }
+      btn.disabled = true; msg.textContent = '';
+      try { await shareVault(email); toast('Shared with ' + email + '. Google emailed them a link.'); renderShare(); }
+      catch (e) { console.warn('share', e); msg.textContent = 'Could not share: ' + (e.status === 400 ? 'Google did not accept that address.' : e.message); }
+      finally { btn.disabled = false; }
+    };
+    box.append(el('div', { class: 'muted small', style: 'margin-bottom:8px', text: 'Let someone open this vault with their own Google account. They also need this vault’s master password, so tell them separately. They can see and edit every login here.' }),
+      el('div', { style: 'display:flex;gap:8px' }, inp, btn), msg);
+  }
+  if (!st.fileId || !tokenValid()) return;
+  const list = el('div', { class: 'small', style: 'margin-top:8px', text: 'Loading who has access…' });
+  box.append(list);
+  Drive.people(st.fileId).then(ps => {
+    list.replaceChildren(el('div', { class: 'muted', style: 'margin-bottom:4px', text: 'People with access' }),
+      ...ps.map(p => el('div', { style: 'display:flex;align-items:center;gap:8px;padding:4px 0' },
+        el('span', { style: 'flex:1;overflow:hidden;text-overflow:ellipsis', text: (p.emailAddress || p.displayName || 'Someone') + (p.role === 'owner' ? ' (owner)' : '') }),
+        st.owner && p.role !== 'owner' ? el('button', { type: 'button', class: 'btn sm danger', text: 'Remove', onclick: async ev => {
+          if (!confirm('Stop sharing this vault with ' + p.emailAddress + '? Their device keeps the copy it already has; change the master password to lock them out of it.')) return;
+          ev.target.disabled = true;
+          try { await Drive.unshare(st.fileId, p.id); toast('Removed ' + p.emailAddress); } catch (e) { toast('Could not remove: ' + e.message); }
+          renderShare();
+        } }) : null)));
+  }).catch(() => { list.textContent = ''; });
+}
+// Move this vault from the hidden app folder to a normal Drive file (once), then give the person access.
+async function shareVault(email) {
+  if (!syncState().fileId) {
+    while (syncing) await new Promise(r => setTimeout(r, 200));
+    await syncNow();
+    if (syncKind !== 'ok') throw new Error('sync the vault first (it is not synced right now).');
+    syncing = true;
+    try {
+      const old = await Drive.find();
+      const seq = syncState().seq;
+      const f = await Drive.createShared(await sealBlob(S.key, S.salt, S.iter, S.data));
+      if (old) await Drive.markMoved(old.id, f.id);
+      updState({ fileId: f.id, owner: true, version: f.version, syncedSeq: seq, last: Date.now(), driveName: vaultName() });
+    } finally { syncing = false; }
+  }
+  await Drive.share(syncState().fileId, email);
 }
 // Pull changes from other devices while the app is open.
 setInterval(() => { if (S && syncState().on && tokenValid() && document.visibilityState === 'visible') syncNow(); }, 60000);
@@ -1187,6 +1320,7 @@ else {
   if (GOOGLE_CLIENT_ID) {
     document.head.append(el('script', { src: 'https://accounts.google.com/gsi/client', async: '' }));
     $('#driveRestoreBtn').hidden = false;
+    $('#sharedOpenBtn').hidden = !PICKER_API_KEY;
   }
   const cur = localStorage.getItem(CURRENT_KEY);
   if (cur && vaultList().some(v => v.id === cur)) useVault(cur);
