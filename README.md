@@ -112,7 +112,7 @@ The repository holds only the app's code. Your logins are never stored in it.
 1. **APIs & Services → Library**: enable **Google Picker API**.
 2. **APIs & Services → Credentials → Create credentials → API key**:
    - Under **API restrictions**, allow only **Google Picker API**.
-   - Under **Application restrictions**, choose **Websites** and add `https://<your-username>.github.io/<repo-name>/*`.
+   - Under **Application restrictions**, choose **Websites** and add `https://<your-username>.github.io/*`. Use the site without the repo path: browsers send Google only the site part, so a pattern with the path makes the Picker say "The API developer key is invalid".
 3. Put the key and your **project number** in `index.html`. The project number is the first part of the Client ID.
 
    ```js
