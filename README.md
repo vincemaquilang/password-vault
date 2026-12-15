@@ -68,6 +68,7 @@ How sync behaves:
 2. Go to **Settings → Share this vault**, type their Gmail and tap **Share**. Google emails them an invite.
 3. Tell them the vault's **master password** separately. The email doesn't include it.
 4. On their phone or PC they tap **Open a vault shared with me**, sign in with **their own** Google account, pick the vault and enter the master password.
+   - If the vault isn't in their list, tap **Copy link to the vault file** in the share section and send them the link. Opening it once puts the file in their "Shared with me". Google sometimes holds back newly shared files or puts them in Spam.
 5. Edits sync to everyone. To stop sharing, tap **Remove** next to their name. Their syncing stops at once, but their device keeps the copy it already has. Change the master password to lock them out of that copy too.
 
 Their Gmail must also be a test user in Google Cloud (see Part 2, step 2).
